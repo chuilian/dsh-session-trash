@@ -1,10 +1,10 @@
 # dsh-session-trash
 
 
-> 给 DSH Web GUI 的会话删除功能：**两步确认 + 批量删除 + 可恢复回收站**。
+> 给 DSH Web GUI 的会话删除功能：**单步确认 + 批量删除 + 可恢复回收站**。
 > DSH 本身只能归档会话，无法删除；本插件在不修改 DSH 源码的前提下补上这个能力。
 >
-> Adds the session deletion DSH does not ship: a two-step confirmation, batch
+> Adds the session deletion DSH does not ship: a single-step confirmation, batch
 > selection with search, and a recoverable recycle bin — a deleted session can be
 > restored until it is purged for good.
 
@@ -380,10 +380,10 @@ dsh-session-trash/
 │   │   ├── service.js      # 安全守卫、记账清理、批次语义
 │   │   ├── access.js       # loopback / 受信任主机访问控制
 │   │   └── routes.js       # /session-trash HTTP 接口
-│   └── client.js           # 浏览器端：菜单项、两步确认、批量、回收站面板、样式
+│   └── client.js           # 浏览器端：菜单项、单步确认、批量、回收站面板、样式
 ├── tests/
-│   ├── host/               # 115 个（含 regressions.test.js：复核缺陷的回归测试）
-│   ├── client/             # 22 个
+│   ├── host/               # 146 个（含 regressions.test.js：复核缺陷的回归测试）
+│   ├── client/             # 50 个
 │   └── integration/        # 4 个（真实 React：SSR 不抛 + 代真实点击驱动控件，需要时自动跳过）
 └── docs/
     ├── SPEC.md             # 功能规格说明书

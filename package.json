@@ -1,8 +1,8 @@
 {
   "name": "dsh-session-trash",
   "version": "1.7.0",
-  "description": "Session deletion for the DSH Web GUI: a two-step confirmation, batch selection, and a recoverable recycle bin — the delete action DSH itself does not ship. · DSH 网页端会话删除：两步确认、批量选择与可恢复的回收站，补上 DSH 本身没有的删除能力。",
-  "icon": "icon.svg",
+  "description": "Session deletion for the DSH Web GUI: a single-step confirmation, batch selection, and a recoverable recycle bin — the delete action DSH itself does not ship. · DSH 网页端会话删除：单步确认、批量选择与可恢复的回收站，补上 DSH 本身没有的删除能力。",
+  "icon": "assets/icon-180.png",
   "type": "module",
   "engines": {
     "node": "^22.19.0 || >=24.0.0",
@@ -14,7 +14,7 @@
     "./client": "./lib/client.js",
     "./package.json": "./package.json",
     "./locale/*.json": "./locale/*.json",
-    "./icon": "./icon.svg"
+    "./icon": "./assets/icon-180.png"
   },
   "dsh": {
     "manifestVersion": 1,
