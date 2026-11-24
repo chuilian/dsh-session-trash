@@ -3,7 +3,7 @@
 > 插件包名：`dsh-session-trash`
 > 目标产品：DeepSeek Harness (DSH) Web GUI
 > 适用版本：DSH `>= 0.2.0-rc.1`（实测 `0.2.0-rc.2`，profile `desktop`）
-> 文档状态：与 `v1.7.0` 代码一致
+> 文档状态：与 `v1.8.1` 代码一致
 
 本文档是第一阶段（需求分析与技术方案设计）的交付物。所有条目都标注了实现状态，未实现的部分明确列为「范围外」，不做模糊承诺。
 
@@ -87,7 +87,7 @@ DSH 侧栏的「会话设置」菜单（截图中的右键/更多菜单）当前
   | 2. 停止进行中的工作 | 宿主 | 复用 `workspaceRegistry.stopSessionActivity`（归档流程的同一条接缝）。**注意这条接缝对定时任务是终局的**：dsh-schedule 在 `workspace/session-stop` 上把指向该会话的定时任务行**从存储里删掉**，所以「同意停止」= 这些定时任务不会自动恢复——这一点必须由对话框说清楚（见 FR-2.3） |
   | 3. 归档以促成释放 | 宿主 | 复用 DSH 自己的归档：它门禁所有唤醒，并让持有主引用的客户端放手，从而让运行时 dispose 会话、关闭写句柄 |
   | 4. 等待释放 | 宿主 | 有界（≤15 秒），且发生在会话已被停止与归档之后；已同意强制的只探 250ms |
-  | 5. 强制完成 | 宿主 | 若仍未释放，**先把会话从运行时拿下**（活会话注册表自带的 `detach()` 释放器），等最后一次 drain 后再移动文件；释放器不可用才退化为「仍然移动 + 保留归档」，并在 manifest、审计日志与提示条中记录 `forced: true` |
+  | 5. 强制完成 | 宿主 | 若仍未释放，**先把会话从运行时拿下**（活会话注册表的 `detach()`），再把它背后的 **Agent 一并从 `ctx.agents` 注册表拿下**（`cancel({kind:'disposed'})` → `detachEntered(entry)`，见 FR-2.8 的释放规则表），等最后一次 drain 后再移动文件；释放器不可用才退化为「仍然移动 + 保留归档」，并在 manifest、审计日志与提示条中记录 `forced: true` |
   | 6. 回滚归档 | 宿主 | 若移动最终失败，把第 3 步写入的归档撤销，绝不让用户看到一个自己没归档却被隐藏的会话 |
   | 7. 记账收尾 | 宿主 | 释放成功 → 移除归档 id（行彻底消失）；运行时仍持有 → **保留**归档 id 以隐藏残留行，并返回 `residue: true`；两种情况都**不 detach**（见 FR-2.8） |
 
@@ -99,6 +99,7 @@ DSH 侧栏的「会话设置」菜单（截图中的右键/更多菜单）当前
   | 规则 | 原因 |
   |---|---|
   | **绝不把会话从工作区里 detach** | 侧栏「未分组」的定义就是「列表里有、但没有任何工作区认领的会话」；detach 恰好把残留行推进那个桶（这正是用户报告的「删除后出现在未分组里」）。惰性 id 无害，且保留归属让恢复能回到原工作区 |
+  | **Session 与 Agent 必须一起释放** | 强制删除只能拿下 Session；Agent 注册表没有公开的按 id 删除接口，残影会让恢复后的会话把消息写进「已被移除」的日志（`session/agent-busy`）。会话确实被拿下（`released: true`）时调用 `#releaseResidentAgent`：先 `agent.cancel({kind:'disposed'},{keepInbox:true})`，再 `agents.detachEntered(entry)`（兜底 `store.delete`），并把结果写进审计 `agentRelease`（`absent` / `released` / `still-registered` / `no-registry` / `no-detach` / `failed`）与返回行的 `agentReleased`（布尔）+ `agentRelease`（同一套枚举值） |
   | **只有运行时仍持有时才保持归档** | 默认过滤器下 `sessionVisible` 返回 `!archived.has(id)`，归档是唯一能隐藏一行的状态。但会话能被释放时（正常删除、或强制删除时插件主动调用 `ctx.sessions.store.get(id).detach()`），宿主不再列出它、行彻底消失，此时**必须** unarchive，否则已删除的会话会留在「显示已归档」里 |
   | **列表里无文件的会话显示为「残留」** | 宿主 `plan` 对它返回 `not-found`；把它标成「不可删除」会让用户以为自己刚做的删除失败了，且会被计入「无法删除」的计数 |
   | **批量列表不列出已删除/已归档的行** | 回收站里的会话，其目录已被移走，但运行时仍持有该行——侧栏看不见它，批量删除列表却列着它，旁边还挂着「已删除」徽标和一个复选框。这等于承诺一次早已发生过的删除，还让「全选」把用户从未在侧栏见过的行一并扫进去。判定由宿主预检给出（见 FR-3.3a） |
@@ -139,7 +140,7 @@ DSH 侧栏的「会话设置」菜单（截图中的右键/更多菜单）当前
 - **FR-4.6** 侧栏的「更多」菜单里新增「回收站」一行（`sidebar.panellist.actions` 槽位，id = `session-trash.more`，order = −20；宿主按 `order` 升序渲染菜单行，内置两行为 0），并保留主面板页（`main` 槽位，key = `session-trash`）。侧栏不再常驻「回收站」行。
 - **FR-4.7** 面板提供：条目列表（标题、删除时间、大小、原工作区、超期标记）、多选、恢复选中、彻底删除选中、刷新、操作日志折叠区、空状态。选中的条目多于单次请求能带的数量时，**按 `maxBatch` 分批提交**（与删除路径同一套逻辑），不整次撞上 `batch-too-large`。
 - **FR-4.8** 损坏条目单独归类提示，数量可见，不混入可恢复列表：manifest 损坏（`corrupt`）、payload 缺失（`failed`）、**无 manifest 的孤儿目录**（`orphan`，例如在 `mkdir` 与写 manifest 之间崩溃）、以及 **manifest 能解析但状态是本版本不认识的**（`unknown-state`，例如另一个版本写的条目）。孤儿与未知状态过去的字节既看不见也删不掉，现在会在列表里报告并可被彻底删除。
-- **FR-4.9** 恢复不只是把文件搬回去，还要把会话**挂回运行时**：文件与记账就位之后、通知客户端之前，调用宿主的 `sessionController.resolveAgent(sessionId)` 触发 `resolve → resume`（`#reviveSession`，超时 `reviveTimeoutMs` 默认 8000ms）。仍驻留的会话记 `already-live`，不重复 resume；宿主没有该接口记 `no-resume-api`。复活失败**不**把恢复判成失败（文件与记账已经就位），但必须在结果行里如实反映：`revived: false` 加 `reviveCode`（`resume-failed` / `no-resume-api`）与 `reviveMessage`，界面据此提示「文件已恢复，但没有重新挂载到运行时（原因）：重启 DSH 后即可继续对话」。
+- **FR-4.9** 恢复不只是把文件搬回去，还要把会话**挂回运行时**：文件与记账就位之后、通知客户端之前，调用宿主的 `sessionController.resolveAgent(sessionId)` 触发 `resolve → resume`（`#reviveSession`，超时 `reviveTimeoutMs` 默认 8000ms）。仍驻留的会话记 `already-live`，不重复 resume；宿主没有该接口记 `no-resume-api`；**resume 之前先清掉 Agent 残影**（Session 已不在 `ctx.sessions` 而 `ctx.agents` 里还挂着它，见 FR-2.8 的释放规则表）；resume 之后**校验 Session 真的回到了 `ctx.sessions`**，没有回来就记 `agent-without-session`——绝不把「只有 Agent、没有 Session」当成复活成功，那正是恢复后一发消息就报 `session/agent-busy` 的原因。复活失败**不**把恢复判成失败（文件与记账已经就位），但必须在结果行里如实反映：`revived: false` 加 `reviveCode`（`resume-failed` / `no-resume-api` / `agent-without-session`）与 `reviveMessage`，界面据此提示「文件已恢复，但没有重新挂载到运行时（原因）：重启 DSH 后即可继续对话」。
 - **FR-4.10** 客户端在恢复后**丢弃陈旧实例**：删除时留下的会话实例带着 `removed` 标记（`handleRemoved()` 只打标记、不销毁，`handleSessionAdded()` 也不清它），恢复后不得复用——`removed === true` 的走 `sessions.retireScope(id, scope)`，否则走 `sessions.manager.drop(id, instance)`，由下一次打开重新懒建；并且当被恢复的会话正是删除前 main view 上那一个时，恢复后重新打开它。
 
 ### FR-5 彻底删除（不可恢复）✅ 已实现
@@ -170,6 +171,21 @@ DSH 侧栏的「会话设置」菜单（截图中的右键/更多菜单）当前
 - **FR-8.4** 宿主端只注册**一条**前缀路由 `/session-trash`，不占用其他插件的路径。
 - **FR-8.5** 零运行时依赖：宿主端只用 Node 内置模块，浏览器端只用平台冻结模块表（`react`、
   `@deepseek-ai/dsh-client-ui-primitives`、`@deepseek-ai/dsh-client-store`）。安装无需联网解析依赖。
+
+### FR-9 会话总览（跨工作区，只读）✅ 已实现
+
+- **FR-9.1** 唯一入口是会话头部右侧的 `进行中` 按钮（`conversation.session.header.utilities`，id `session-trash.viewer`，order `40`）：按钮写文字不只写图标；点一下在按钮下方弹出列表，**不切换主区、不隐藏正在读的对话**。整页 View、`shell.overlay` 浮层、输入框上方横条、侧栏「更多」菜单行、侧栏底部按钮均已移除。
+- **FR-9.2** 列表只有**一份实现**（`ViewerList`），任何入口都渲染它；不占用 `rightbar`（该槽位 single 且 `replaceRisk=shadows-shipped-ui`）。
+- **FR-9.2a** 会话作用域的注册必须带**自己的 store handle**（与根作用域席位指向同一实例）：渲染器要求「一个 handle 只挂一个作用域」，共用 handle 会让注册被拒。
+- **FR-9.2b** 面板用 `position: fixed` 贴到按钮下方右侧（`getBoundingClientRect` 测量，`resize` / 滚动时重测）；透明遮罩与 `Escape` 关闭；遮罩 z-index 60、面板 61。
+- **FR-9.3** 列表 = 「正在进行」的会话：**硬信号**（`uiSession.sessionStatus` 的 `pendingInteraction`（`approval` / `plan-review` / `question`）、`running`、`completionUnread`）必进；**时间窗**内（默认 2 小时，以 `updatedAt` 为准）进。只认 running 会在跑完立刻空掉，所以时间窗是第二层而不是替代品。
+- **FR-9.4** 时间窗档位：30 分钟 / **2 小时（默认）** / 今天（本地零点起）/ 全部。「全部」只看可见性、不看时间窗。
+- **FR-9.5** 可见性与侧栏一致：排除 `origin === "subagent"`、已归档（`workspaces.list.getSnapshot().archivedSessionIds`）、以及非当前的空白会话（`blank`）。
+- **FR-9.6** 分组与顺序：按 Workspace 分组（宿主顺序，成员取 `workspace.sessionIds`），不属于任何工作区的会话归入末尾「未归入工作区」组；组内先按等级（待你操作 / 运行中 / 有新回复 / 最近活跃）再按 `updatedAt` 倒序。当前会话高亮。顶部搜索按标题、工作区名与路径过滤。
+- **FR-9.7** 点击一行调用 `uiWorkspace.openSession(id)` 跳转。**只读**：不删除、不归档、不重命名、不写任何持久状态。
+- **FR-9.8** 按钮角标只数硬信号（待操作 / 运行中 / 有新回复），不数「只是最近活跃」的行。
+- **FR-9.9** 所有数据源按可选查找（`ctx.get(...)` 可能为 `undefined`）获取：缺少 sessions / workspaces / uiSession 时渲染空列表而不是让页面启动失败；`openSession` 缺失时为 no-op。
+- **FR-9.10** 视图标签的文案必须是 **thunk**（`() => activeT(...)`）：语言切换后标签行重新取值。
 
 ---
 
@@ -288,6 +304,13 @@ DSH 侧栏的「会话设置」菜单（截图中的右键/更多菜单）当前
 | AC-33a | **没工作要停时按钮不改名**：有定时任务的会话弹框但按钮是「删除」，且对话框只说任务会被删掉 | 客户端测试 `a dialog about a scheduled task says so with the plain delete button` |
 | AC-34 | **不弹对话框也要告诉宿主可以释放**：`stopActivity`/`force` 由 `needsRelease` 决定，携带驻留会话的删除不会被 `session-live` 拒绝 | 客户端测试 `pure helpers: the delete payload carries every selected session`（驻留项 → `stopActivity: true`） |
 | AC-35 | **随会话消失的定时任务必须在结果里说明**（撤销不恢复它们） | 客户端测试 `the consent copy exists in both languages and names each reason`（`notice.scheduledGone` 中英文齐备且含「定时任务」） |
+| AC-36 | **会话总览跨工作区列出「进行中」的会话**，按工作区分组；硬信号（待操作 / 运行中 / 有新回复）与时间窗（默认 2 小时）之外的行不进列表；「全部」不看窗口但仍排除归档、空白与子代理 | 客户端测试 `pure helpers: the viewer groups sessions by workspace and ranks what waits on the user`、`pure helpers: the viewer window follows the selected scope`、`pure helpers: the viewer counts what needs the user, not what is merely recent`；渲染测试 `the 进行中 button renders under real React` |
+| AC-37 | **点一行就进那个会话，不写任何东西**；当前会话高亮 | 客户端测试 `the 进行中 button drops a grouped list, and a row click jumps and closes it`（`openSession` 只被调用、无其他动作） |
+| AC-38 | **不占用宿主的既有控件**：入口是 `conversation.session.header.utilities` 里的一枚按钮，右侧栏与旧入口均未注册 | 客户端测试断言注册的槽位/id/order 与 store 席位，并断言 `conversation.view`、`sidebar.footer.action`、`conversation.input.dock` 不再有本插件的行 |
+| AC-38a | **会话作用域用独立的 store handle**（同一实例），否则注册被「one handle, one scope」拒绝 | 客户端测试 `every registration shares one store instance, through one handle per scope` |
+| AC-38b | **「进行中」按钮点开才出现列表**，关闭时页面里没有面板；点一条即跳转并自动关闭 | 客户端测试断言 `aria-expanded` 从 false→true、面板类名、行点击后 `open=false`；渲染测试断言关闭态无 `dsh-trash-nowPanel`、打开态有 |
+| AC-39 | **删除不只是拿下 Session，也要拿下 Agent**：删除结束时 `#releaseResidentAgent` 清掉 `ctx.agents` 里的同 id 条目（先 cancel 再 `detachEntered`），审计记 `agentRelease`、结果行记 `agentReleased` | 服务层测试 `a forced delete takes the Agent down with the Session`（agent 注册表清空、cancel 参数为 `{kind:'disposed'}` 且 `keepInbox: true`、审计行 `agentRelease: "released"`） |
+| AC-40 | **恢复先清残影再 resume，并校验 Session 真的回来了**：Session 不在 `ctx.sessions` 而 Agent 还挂着时先清掉它；resume 之后 `ctx.sessions` 里仍没有该 id 就记 `agent-without-session`、`revived: false`，绝不谎报复活成功 | 恢复测试 `a restore clears the Agent a forced delete left behind`、`a resume that leaves no live Session is reported, not called a success` |
 | AC-13 | 原有四项功能不受影响 | 未触碰其注册代码；人工回归 |
 
 ---

@@ -15,6 +15,7 @@ import { SessionTrashService } from "../../lib/host/service.js";
 import { TrashStore } from "../../lib/host/trash-store.js";
 import {
   SESSION_A,
+  fakeAgents,
   fakeCtx,
   fakePersistence,
   fakeSessions,
@@ -47,7 +48,8 @@ async function fixture(t, options = {}) {
     {
       sessionPersistence: persistence,
       workspaceRegistry: registry,
-      sessions: fakeSessions(options.resident ?? []),
+      sessions: options.sessions ?? fakeSessions(options.resident ?? []),
+      ...(options.agents === undefined ? {} : { agents: options.agents }),
       ...(options.sessionController === undefined ? {} : { sessionController: options.sessionController })
     },
     { logger }
@@ -73,11 +75,16 @@ function listingController(cwd) {
 
 test("a restore resumes the session, so it can be talked to again", async (t) => {
   const resumed = [];
+  // A resume publishes the Session again; the plugin refuses to call a revive
+  // successful on an Agent that has no live Session behind it.
+  const sessions = fakeSessions([]);
   const { service, store, sessionRoot } = await fixture(t, {
+    sessions,
     sessionController: {
       ...listingController(CWD),
       resolveAgent: async (sessionId) => {
         resumed.push(sessionId);
+        sessions.enter(sessionId);
         return { agent: { id: sessionId } };
       }
     }
@@ -91,6 +98,60 @@ test("a restore resumes the session, so it can be talked to again", async (t) =>
   assert.deepEqual(resumed, [SESSION_A], "the host was asked to bring the session back");
   assert.equal(outcome.results[0].revived, true);
   assert.equal(outcome.results[0].reviveCode, "resumed");
+});
+
+test("a restore clears the Agent a forced delete left behind", async (t) => {
+  // A session deleted by an older build can still have its Agent registered
+  // while its Session is gone. Asking the host to resume then answers with that
+  // residue — and every prompt afterwards dies on a removed Session. The
+  // restore clears it first, so the resume really builds a new Agent.
+  const resumed = [];
+  const agents = fakeAgents([SESSION_A]);
+  const sessions = fakeSessions([]);
+  const { service, store, sessionRoot } = await fixture(t, {
+    agents,
+    sessions,
+    sessionController: {
+      ...listingController(CWD),
+      resolveAgent: async (sessionId) => {
+        resumed.push(sessionId);
+        sessions.enter(sessionId);
+        return { agent: { id: sessionId } };
+      }
+    }
+  });
+  const { item } = await store.trash({
+    sourceDir: path.join(sessionRoot, "--tmp-project--", SESSION_A),
+    sessionId: SESSION_A
+  });
+  const outcome = await service.restoreSessions({ trashIds: [item.trashId] });
+  assert.deepEqual(resumed, [SESSION_A], "the host was still asked to resume the session");
+  assert.equal(agents.cancelled.length, 1, "the stale Agent is stopped before it is dropped");
+  assert.deepEqual(agents.cancelled[0].cause, { kind: "disposed" });
+  assert.equal(outcome.results[0].revived, true);
+  assert.equal(outcome.results[0].reviveCode, "resumed");
+});
+
+test("a resume that leaves no live Session is reported, not called a success", async (t) => {
+  // The failure this pins: `resolveAgent()` can answer with an Agent whose
+  // Session was never published, and calling that a successful revive is what
+  // hid the breakage until the user typed something and got
+  // "prompt rejected (session/agent-busy)".
+  const { service, store, sessionRoot } = await fixture(t, {
+    sessionController: {
+      ...listingController(CWD),
+      resolveAgent: async (sessionId) => ({ agent: { id: sessionId } })
+    }
+  });
+  const { item } = await store.trash({
+    sourceDir: path.join(sessionRoot, "--tmp-project--", SESSION_A),
+    sessionId: SESSION_A
+  });
+  const outcome = await service.restoreSessions({ trashIds: [item.trashId] });
+  assert.equal(outcome.restored, 1, "the files did come back; the caller is told what the runtime did");
+  assert.equal(outcome.results[0].revived, false, "an Agent without its Session is not a live session");
+  assert.equal(outcome.results[0].reviveCode, "agent-without-session");
+  assert.match(outcome.results[0].reviveMessage, /重启/);
 });
 
 test("a resume that fails is reported, and the restore still counts", async (t) => {

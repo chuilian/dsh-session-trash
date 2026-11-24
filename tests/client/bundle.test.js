@@ -299,7 +299,7 @@ test("apply registers the session menu rows with the archive-consistent order an
   for (const row of menu) assert.equal(typeof row.component, "function");
 });
 
-test("apply registers the overlays, the 更多 menu row and the keyed main panel", async () => {
+test("apply registers the overlays, the 更多 row, the 进行中 button and the keyed main panel", async () => {
   const { exports } = await loadBundle();
   const ctx = fakeClientCtx();
   exports.apply(ctx);
@@ -310,13 +310,24 @@ test("apply registers the overlays, the 更多 menu row and the keyed main panel
   // sidebar's 更多 menu instead.
   assert.equal(byName("sidebar.panellist").length, 0, "the recycle bin must not draw a sidebar row");
   const more = byName("sidebar.panellist.actions");
-  assert.equal(more.length, 1);
+  assert.equal(more.length, 1, "the recycle bin is the only menu row now");
   assert.equal(more[0].options.id, "session-trash.more");
   // The shell sorts a list slot's rows on `order` alone, and its own rows
   // register without an order (0), so a negative order puts ours first.
   assert.equal(more[0].options.order, -20, "the row sorts above the shell's own menu rows");
   assert.equal(more[0].options.priority, undefined, "priority does not reach the rendered order");
   assert.equal(typeof more[0].component, "function");
+  // The viewer's only entry: one button in the Session header that drops the
+  // list down. No strip above the composer, no full-area View page.
+  assert.equal(byName("conversation.input.dock").length, 0, "no strip above the composer");
+  assert.equal(byName("conversation.view").length, 0, "no View page: the list is a popover");
+  const now = byName("conversation.session.header.utilities");
+  assert.equal(now.length, 1, "the 进行中 button sits in the Session header");
+  assert.equal(now[0].options.id, "session-trash.viewer");
+  assert.equal(now[0].options.order, 40);
+  assert.equal(typeof now[0].component, "function");
+  // The entry points the user found "fiddly" stay gone.
+  assert.equal(byName("sidebar.footer.action").length, 0);
   const main = byName("main");
   assert.equal(main.length, 1);
   assert.equal(main[0].options.key, "session-trash", "the main panel is keyed by the active panel id");
@@ -366,18 +377,26 @@ test("the 更多 row marks itself current while the recycle bin is the open pane
   assert.ok(parts[1], "the current row draws the check mark");
 });
 
-test("every registration shares one store instance", async () => {
+test("every registration shares one store instance, through one handle per scope", async () => {
   const { exports } = await loadBundle();
   const ctx = fakeClientCtx();
   exports.apply(ctx);
   const seats = ctx.registrations.filter((row) => row.options.store !== undefined);
-  // The two surfaces that read shared state: the overlay host and the panel page.
+  // Every surface that reads shared state: the overlay host, the keyed page, the
+  // 更多 row and the View page.
   assert.deepEqual(
     seats.map((row) => row.options.id ?? row.options.key).sort(),
-    ["session-trash", "session-trash.overlays"]
+    ["session-trash", "session-trash.more", "session-trash.overlays", "session-trash.viewer"]
   );
   const instances = seats.map((row) => row.options.store.create());
   for (const instance of instances) assert.equal(instance, instances[0], "one store instance, shared");
+  // The renderer mounts one handle under exactly one scope, so the session-scoped
+  // seats must carry their own handle — but it pins the same instance.
+  const rootSeat = seats.find((row) => row.options.id === "session-trash.more").options.store;
+  const sessionSeat = seats.find((row) => row.options.id === "session-trash.viewer").options.store;
+  assert.notEqual(sessionSeat, rootSeat, "session-scoped seats carry a different handle");
+  assert.equal(sessionSeat.create(), rootSeat.create(), "the two handles pin the same instance");
+  assert.equal(sessionSeat.create(), rootSeat.create(), "the session seat pins the shared instance too");
 });
 
 test("a composition without a layout service still registers the destructive action", async () => {
@@ -1890,4 +1909,211 @@ test("the batch picker renders as collapsible partitions", async () => {
     "the rows come back when the partition is unfolded again"
   );
   storeInstance.actions.setDialog(null);
+});
+
+test("pure helpers: the viewer window follows the selected scope", async () => {
+  const { exports } = await loadBundle();
+  const { viewerWindowStart } = exports.__test;
+  const now = new Date(2026, 10, 22, 12, 0, 0).getTime();
+  assert.equal(viewerWindowStart("30m", now), now - 30 * 60 * 1000);
+  assert.equal(viewerWindowStart("2h", now), now - 2 * 60 * 60 * 1000, "two hours is the default window");
+  assert.equal(viewerWindowStart("all", now), -Infinity, "All drops the window");
+  assert.equal(
+    viewerWindowStart("today", now),
+    new Date(2026, 10, 22, 0, 0, 0, 0).getTime(),
+    "Today starts at local midnight"
+  );
+  assert.equal(viewerWindowStart("unknown", now), now - 2 * 60 * 60 * 1000, "an unknown scope falls back to the default");
+});
+
+test("pure helpers: the viewer groups sessions by workspace and ranks what waits on the user", async () => {
+  const { exports } = await loadBundle();
+  const { viewerGroups } = exports.__test;
+  const now = 10_000_000;
+  const list = {
+    ids: ["a", "b", "c", "d", "e", "f"],
+    byId: {
+      a: { id: "a", displayTitle: "A", cwd: "/w1", updatedAt: now - 60_000 },
+      b: { id: "b", displayTitle: "B", cwd: "/w1", updatedAt: now - 5 * 60_000, running: true },
+      c: { id: "c", displayTitle: "C", cwd: "/w2", updatedAt: now - 3 * 3_600_000 },
+      d: { id: "d", displayTitle: "D", cwd: "/w2", updatedAt: now - 60_000, origin: "subagent" },
+      e: { id: "e", displayTitle: "E", cwd: "/w2", updatedAt: now - 60_000, blank: true },
+      f: { id: "f", displayTitle: "F", cwd: "/w3", updatedAt: now - 3_600_000 }
+    }
+  };
+  const workspaces = {
+    items: [
+      { workspaceId: "w1", title: "工作一", path: "/w1", sessionIds: ["a", "b"] },
+      { workspaceId: "w2", title: "工作二", path: "/w2", sessionIds: ["c", "d", "e"] }
+    ],
+    archivedSessionIds: []
+  };
+  const statuses = new Map([["f", { running: false, completionUnread: false, pendingInteraction: { key: "q", kind: "question", sessionId: "f" } }]]);
+  const groups = viewerGroups({ list, workspaces, statuses, now, scope: "2h", query: "", currentId: null });
+  assert.deepEqual(groups.map((group) => group.key), ["w1", ""], "a workspace without a qualifying row contributes no group");
+  assert.deepEqual(groups[0].rows.map((row) => row.id), ["b", "a"], "rank first, then newest activity");
+  assert.equal(groups[0].rows[0].attention, true, "a running row is waiting on the user");
+  assert.equal(groups[0].rows[1].attention, false, "a merely recent row is not");
+  const ungrouped = groups[1];
+  assert.equal(ungrouped.title, null, "the ungrouped group has no workspace title");
+  assert.equal(ungrouped.rows[0].id, "f");
+  assert.equal(ungrouped.rows[0].pending, "question", "the pending interaction travels with the row");
+  assert.equal(ungrouped.rows[0].rank, 0, "what waits on the user ranks above a running turn");
+
+  // The current session is the one blank placeholder the sidebar keeps.
+  const withCurrent = viewerGroups({ list, workspaces, statuses, now, scope: "2h", query: "", currentId: "e" });
+  assert.deepEqual(withCurrent.map((group) => group.key), ["w1", "w2", ""], "the current blank session is listed");
+  assert.equal(withCurrent[1].rows[0].id, "e");
+  assert.equal(withCurrent[1].rows[0].current, true);
+
+  // Archive and the all-scope: archived rows never show, and All ignores the window.
+  const archived = { ...workspaces, archivedSessionIds: ["a"] };
+  const noA = viewerGroups({ list, workspaces: archived, statuses, now, scope: "2h", query: "", currentId: null });
+  assert.ok(!noA[0].rows.some((row) => row.id === "a"), "an archived session never enters the viewer");
+  const everything = viewerGroups({ list, workspaces, statuses, now, scope: "all", query: "", currentId: null });
+  const ids = everything.flatMap((group) => group.rows.map((row) => row.id)).sort();
+  assert.deepEqual(ids, ["a", "b", "c", "f"], "All drops the window but keeps the visibility rules");
+
+  // Search narrows by title, workspace path or workspace title.
+  const byPath = viewerGroups({ list, workspaces, statuses, now, scope: "all", query: "/w2", currentId: null });
+  assert.deepEqual(byPath.flatMap((group) => group.rows.map((row) => row.id)), ["c"]);
+  const byTitle = viewerGroups({ list, workspaces, statuses, now, scope: "all", query: "工作一", currentId: null });
+  assert.deepEqual(byTitle[0].rows.map((row) => row.id).sort(), ["a", "b"]);
+  const noHit = viewerGroups({ list, workspaces, statuses, now, scope: "all", query: "zzz", currentId: null });
+  assert.deepEqual(noHit, []);
+});
+
+test("pure helpers: the viewer counts what needs the user, not what is merely recent", async () => {
+  const { exports } = await loadBundle();
+  const { viewerAttentionCount } = exports.__test;
+  const now = Date.now();
+  const list = {
+    ids: ["a", "b", "c"],
+    byId: {
+      a: { id: "a", displayTitle: "A", cwd: "/w", updatedAt: now - 60_000 },
+      b: { id: "b", displayTitle: "B", cwd: "/w", updatedAt: now - 60_000, running: true },
+      c: { id: "c", displayTitle: "C", cwd: "/w", updatedAt: now - 60_000 }
+    }
+  };
+  const workspaces = { items: [{ workspaceId: "w", title: "W", path: "/w", sessionIds: ["a", "b", "c"] }], archivedSessionIds: [] };
+  const statuses = new Map([["c", { running: false, completionUnread: true }]]);
+  assert.equal(viewerAttentionCount(list, workspaces, statuses, null), 2, "running + unread count; recent alone does not");
+  assert.equal(viewerAttentionCount(null, workspaces, statuses, null), 0, "a late session service counts nothing");
+});
+
+test("the 进行中 button drops a grouped list, and a row click jumps and closes it", async () => {
+  const { exports } = await loadBundle();
+  const ctx = fakeClientCtx();
+  exports.apply(ctx);
+  const { storeInstance, ActivityMenu, ViewerList, dictionaries } = exports.__test;
+  const opened = [];
+  const now = Date.now();
+  const sessions = {
+    list: {
+      getSnapshot: () => ({
+        ids: ["a", "b"],
+        byId: {
+          a: { id: "a", displayTitle: "会话甲", cwd: "/w", updatedAt: now - 60_000, running: true },
+          b: { id: "b", displayTitle: "会话乙", cwd: "/w", updatedAt: now - 3 * 3_600_000 }
+        }
+      }),
+      subscribe: () => () => {}
+    }
+  };
+  const workspaces = {
+    list: {
+      getSnapshot: () => ({ items: [{ workspaceId: "w", title: "工作区", path: "/w", sessionIds: ["a", "b"] }], archivedSessionIds: [] }),
+      subscribe: () => () => {}
+    }
+  };
+  exports.__test.setContext({
+    get: (name) =>
+      name === "sessions" ? sessions
+        : name === "workspaces" ? workspaces
+          : name === "uiWorkspace" ? { openSession: (id) => opened.push(id) }
+            : undefined
+  });
+  const t = (key, params) => {
+    const template = dictionaries.zh[key] ?? key;
+    return params === undefined ? template : template.replace(/\{(\w+)\}/g, (_m, name) => String(params[name] ?? ""));
+  };
+  const useStore = (selector) => selector(storeInstance.getSnapshot());
+
+  // Closed: the header button, no panel.
+  const closed = ActivityMenu({ useStore, t });
+  const [closedButton, closedPanel] = closed.children[0];
+  const button = closedButton;
+  assert.equal(button.props.className, "dsh-trash-now", "the entry is the header button");
+  assert.equal(button.props["aria-expanded"], false);
+  assert.equal(closedPanel, null, "nothing is dropped down while closed");
+
+  // Open: one click, the panel appears and carries the shared list.
+  button.props.onClick();
+  assert.equal(storeInstance.getSnapshot().viewer.open, true);
+  const open = ActivityMenu({ useStore, t });
+  const [openButton, openDropped] = open.children[0];
+  assert.equal(openButton.props["aria-expanded"], true);
+  const [scrim, panel] = openDropped.children[0];
+  assert.equal(panel.props.className, "dsh-trash-nowPanel", "the list floats under the button");
+  assert.equal(panel.children[0].type, ViewerList, "the panel renders the shared list");
+
+  // The list itself: groups, rows, chips and search.
+  const parts = (node) => (node.children.length === 1 && Array.isArray(node.children[0]) ? node.children[0] : node.children);
+  const walk = (node, out = []) => {
+    if (node === null || node === undefined) return out;
+    if (Array.isArray(node)) {
+      for (const child of node) walk(child, out);
+      return out;
+    }
+    if (typeof node !== "object") return out;
+    out.push(node);
+    walk(node.children, out);
+    return out;
+  };
+  const tree = walk(ViewerList({ useStore, t, onOpened: () => storeInstance.actions.patchViewer({ open: false }) }));
+  const groups = tree.filter((node) => node.props?.className === "dsh-trash-viewerGroup");
+  assert.equal(groups.length, 1, "one group per workspace with a qualifying row");
+  const rows = tree.filter((node) => node.props?.className === "dsh-trash-viewerRow");
+  assert.equal(rows.length, 1, "the row outside the two-hour window is not listed");
+  const rowParts = rows[0].children[0];
+  assert.equal(rowParts[0].children[0], "会话甲");
+  assert.equal(rowParts[1].children[0], "运行中", "the running row says why it is here");
+
+  // A row click jumps, then closes the panel behind it.
+  rows[0].props.onClick();
+  assert.deepEqual(opened, ["a"], "the row opens its session without writing anything");
+  assert.equal(storeInstance.getSnapshot().viewer.open, false, "the list closes after the jump");
+
+  // The scope chips and the search box write the viewer state.
+  const chips = tree.filter((node) => node.props?.className === "dsh-trash-viewerScope");
+  assert.deepEqual(chips.map((chip) => chip.props["aria-pressed"]), ["false", "true", "false", "false"]);
+  chips[3].props.onClick();
+  assert.equal(storeInstance.getSnapshot().viewer.scope, "all", "the All chip switches the window off");
+  const all = walk(ViewerList({ useStore, t, onOpened: () => storeInstance.actions.patchViewer({ open: false }) }));
+  assert.equal(all.filter((node) => node.props?.className === "dsh-trash-viewerRow").length, 2, "All lists the older row too");
+  const search = all.find((node) => node.props?.className === "dsh-trash-search");
+  search.props.onChange({ target: { value: "会话乙" } });
+  assert.equal(storeInstance.getSnapshot().viewer.query, "会话乙");
+  const filtered = walk(ViewerList({ useStore, t, onOpened: () => storeInstance.actions.patchViewer({ open: false }) }));
+  assert.equal(filtered.filter((node) => node.props?.className === "dsh-trash-viewerRow").length, 1, "the search narrows the rows");
+
+  // The scrim closes the panel too.
+  storeInstance.actions.patchViewer({ open: true });
+  scrim.props.onClick();
+  assert.equal(storeInstance.getSnapshot().viewer.open, false, "clicking outside closes the list");
+  assert.equal(parts(panel).length > 0, true);
+});
+
+test("the viewer copy exists in both languages", async () => {
+  const { exports } = await loadBundle();
+  const { dictionaries } = exports.__test;
+  const keys = Object.keys(dictionaries.zh).filter((key) => key.startsWith("viewer."));
+  assert.ok(keys.length >= 20, "the viewer has its own copy block");
+  for (const key of keys) {
+    assert.equal(typeof dictionaries.en[key], "string", `${key} must exist in English too`);
+    assert.notEqual(dictionaries.en[key], "", `${key} must not be empty in English`);
+  }
+  for (const scope of ["30m", "2h", "today", "all"]) {
+    assert.ok(dictionaries.zh[`viewer.scope.${scope}`], `the ${scope} scope needs a label`);
+  }
 });

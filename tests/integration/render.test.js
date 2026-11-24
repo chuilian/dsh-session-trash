@@ -73,7 +73,9 @@ function stubPrimitives(React) {
     IconRefreshOutlineRegular: (props) => h("svg", { "data-icon": "refresh" }),
     IconWarningOutlineRegular: (props) => h("svg", { "data-icon": "warning" }),
     IconLoadingOutlineRegular: (props) => h("svg", { "data-icon": "loading" }),
-    IconCheckOutlineRegular: (props) => h("svg", { "data-icon": "check", width: props.size ?? 16 })
+    IconCheckOutlineRegular: (props) => h("svg", { "data-icon": "check", width: props.size ?? 16 }),
+    IconFlatListOutlineRegular: (props) => h("svg", { "data-icon": "list", width: props.size ?? 16 }),
+    IconCloseOutlineRegular: (props) => h("svg", { "data-icon": "close", width: props.size ?? 16 })
   };
 }
 
@@ -135,7 +137,7 @@ async function loadWithReact(React, primitives = stubPrimitives(React)) {
 }
 
 /** Capture what a fake context registered, with a working `t`. */
-function collectRegistrations(exports) {
+function collectRegistrations(exports, extraServices = {}) {
   const registrations = [];
   const translations = new Map();
   const t = (key, params) => {
@@ -165,7 +167,8 @@ function collectRegistrations(exports) {
     slots: scope.slots,
     locale: { register: () => () => {}, bind: () => t, subscribe: () => () => {} },
     layout: { selectPanel: () => {} },
-    sessions: { list: { getSnapshot: () => ({ ids: [], byId: {} }) }, refreshList: async () => {} }
+    sessions: { list: { getSnapshot: () => ({ ids: [], byId: {} }), subscribe: () => () => {} }, refreshList: async () => {} },
+    ...extraServices
   };
   // Mirror Cordis's gate: an entry with `inject = []` cannot read `ctx.<service>`,
   // and an injected scope may only read the services it declared.
@@ -373,6 +376,66 @@ test("every registered component renders under real React", async (t) => {
   }
 });
 
+test("the 进行中 button renders under real React", async (t) => {
+  if (!probe.ok) {
+    t.skip(`optional layer skipped — ${probe.reason}`);
+    return;
+  }
+  const { react, server } = probe;
+  const exports = await loadWithReact(react);
+  const now = Date.now();
+  const { registrations } = collectRegistrations(exports, {
+    sessions: {
+      list: {
+        getSnapshot: () => ({
+          ids: ["a", "b"],
+          byId: {
+            a: { id: "a", displayTitle: "会话甲", cwd: "/w", updatedAt: now - 60_000, running: true },
+            b: { id: "b", displayTitle: "会话乙", cwd: "/w", updatedAt: now - 3 * 3_600_000 }
+          }
+        }),
+        subscribe: () => () => {}
+      }
+    },
+    workspaces: {
+      list: {
+        getSnapshot: () => ({
+          items: [{ workspaceId: "w", title: "工作区", path: "/w", sessionIds: ["a", "b"] }],
+          archivedSessionIds: []
+        }),
+        subscribe: () => () => {}
+      }
+    },
+    uiSession: {
+      sessionStatus: {
+        getSnapshot: () => new Map([["a", { running: true, completionUnread: false, pendingInteraction: undefined }]]),
+        subscribe: () => () => {}
+      }
+    },
+    uiWorkspace: { openSession: () => {} }
+  });
+  const seat = registrations.find((row) => row.options.store !== undefined).options.store;
+  const store = seat.create();
+  const t_ = (key, params) => (params === undefined ? key : `${key}(${JSON.stringify(params)})`);
+  const useStore = (selector) => (typeof selector === "function" ? selector(store.getSnapshot()) : store.getSnapshot());
+
+  // Closed: a header button, no dropped-down list in the markup.
+  const slot = registrations.find((row) => row.options.name === "conversation.session.header.utilities");
+  assert.equal(slot.options.id, "session-trash.viewer");
+  const closed = server.renderToStaticMarkup(react.createElement(slot.component, { t: t_, useStore }));
+  assert.match(closed, /dsh-trash-now/, "the button renders in the header");
+  assert.match(closed, /aria-expanded="false"/, "nothing is open at first");
+  assert.doesNotMatch(closed, /dsh-trash-nowPanel/, "no panel until it is asked for");
+
+  // Open: the anchor panel and the shared list, with the default two-hour window.
+  store.actions.patchViewer({ open: true });
+  const opened = server.renderToStaticMarkup(react.createElement(slot.component, { t: t_, useStore }));
+  assert.match(opened, /dsh-trash-nowPanel/, "the list drops down");
+  assert.match(opened, /role="dialog"/, "the panel is announced as a dialog");
+  assert.match(opened, /dsh-trash-viewerRow/, "the panel lists rows");
+  assert.match(opened, /aria-pressed="true"[^>]*>viewer\.scope\.2h/, "the default chip is the two-hour window");
+});
+
 test("the rendered markup carries the real content, not an empty shell", async (t) => {
   if (!probe.ok) {
     t.skip(`optional layer skipped — ${probe.reason}`);
@@ -487,7 +550,10 @@ test("the rendered markup carries the real content, not an empty shell", async (
   const pickMarkup = server.renderToStaticMarkup(
     react.createElement(overlay.component, { t: t_, useStore: (selector) => selector(store.getSnapshot()) })
   );
-  assert.equal((pickMarkup.match(/type="checkbox"/g) ?? []).length, 3, "every candidate row must offer a checkbox");
+  for (const title of ["Alpha", "Residue", "Gone"]) {
+    assert.match(pickMarkup, new RegExp(`aria-label="${title}"`), `${title} must offer its own checkbox`);
+  }
+  assert.match(pickMarkup, /aria-label="noWorkspace"/, "the partition header carries a group checkbox of its own");
   assert.doesNotMatch(pickMarkup, /<input[^>]*disabled/, "no candidate checkbox may be disabled — the user decides");
   assert.match(pickMarkup, /Residue/, "the fileless residue row must still be listed");
   assert.match(

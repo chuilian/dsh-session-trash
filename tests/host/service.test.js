@@ -14,6 +14,7 @@ import { TrashStore } from "../../lib/host/trash-store.js";
 import {
   SESSION_A,
   SESSION_B,
+  fakeAgents,
   fakeCtx,
   fakePersistence,
   fakeSessions,
@@ -55,6 +56,7 @@ async function fixture(t, options = {}) {
       sessionPersistence: persistence,
       workspaceRegistry: registry,
       sessions: fakeSessions(options.resident ?? []),
+      ...(options.agents === undefined ? {} : { agents: options.agents }),
       ...(options.sessionController === undefined ? {} : { sessionController: options.sessionController })
     },
     { logger, waterfall: options.waterfall }
@@ -244,6 +246,29 @@ test("every refusal is written to the audit log", async (t) => {
   );
   assert.equal(typeof refusals[0].tsIso, "string");
   assert.equal(typeof refusals[0].pid, "number");
+});
+
+test("a forced delete takes the Agent down with the Session", async (t) => {
+  // The Session and the Agent are two registry entries, and a forced delete used
+  // to release only the Session. The leftover Agent is what made a restored
+  // session answer every prompt with "prompt rejected (session/agent-busy)":
+  // `resolveAgent()` hands that residue back for a live id, and the Agent then
+  // appends into a Session whose writes were disabled when it was removed.
+  const agents = fakeAgents([SESSION_A]);
+  const { service, store, sessions } = await fixture(t, { resident: [SESSION_A], agents });
+  const outcome = await service.deleteSessions({ sessionIds: [SESSION_A], stopActivity: true, force: true });
+  assert.equal(outcome.results[0].ok, true, JSON.stringify(outcome.results));
+  assert.equal(sessions.live.has(SESSION_A), false, "the session left the live registry");
+  assert.equal(outcome.results[0].agentReleased, true, "the agent left too");
+  assert.equal(outcome.results[0].agentRelease, "released");
+  assert.equal(agents.store.size, 0, "no Agent is left registered under a deleted id");
+  assert.equal(agents.cancelled.length, 1, "the machine is stopped before it leaves");
+  assert.deepEqual(agents.cancelled[0].cause, { kind: "disposed" });
+  assert.equal(agents.cancelled[0].options.keepInbox, true, "cancelling must not write into the removed log");
+  const row = (await store.readLog()).find((entry) => entry.op === "delete" && entry.outcome === "ok");
+  assert.ok(row !== undefined, "the delete is audited");
+  assert.equal(row.agentRelease, "released", "the record says the Agent went with the Session");
+  assert.equal(row.agentReleased, true);
 });
 
 test("restore brings a session back and announces it", async (t) => {

@@ -314,7 +314,8 @@ manifest 是恢复的唯一依据，所以先 fsync 再改名，而不是「写�
    于是运行时 dispose 会话、关闭持久化写句柄。
 4. 有界等待其离开内存（≤15 秒，夹取在服务层）；已同意强制的只探 250ms（FORCE_RELEASE_PROBE_MS）。
 5. 仍未离开 → 若调用方传了 force，**主动把会话从运行时拿下**：调用活会话注册表自带的
-   detach() 释放器（ctx.sessions.store.get(id).detach()），等最后一次 drain（RELEASE_SETTLE_MS）
+   detach() 释放器（ctx.sessions.store.get(id).detach()），再把同 id 的 Agent 从 `ctx.agents` 拿下
+   （`#releaseResidentAgent`，见 §5.6），等最后一次 drain（RELEASE_SETTLE_MS）
    之后再移动文件。释放器不可用或释放失败，才退化为「照样移动 + 保留归档」。
 6. 若移动最终失败，回滚第 3 步写入的归档，绝不让用户看到一个自己没归档却被隐藏的会话。
 7. 记账收尾：释放成功 → 移除归档 id（行彻底消失）；运行时仍持有 → **保留**归档 id
@@ -426,10 +427,12 @@ DSH 的宿主在客户端打开一个会话的事件流时，会把这个**冷�
 
 ```
 1. 活体注册表里已经有它（ctx.sessions.get(id) 有值）→ already-live，不重复 resume
-2. 宿主没有 sessionController.resolveAgent → no-resume-api（降级，不假装成功）
-3. await Promise.race([ resolveAgent(id), 超时 ])，超时 = reviveTimeoutMs（默认 8000ms）
-4. 返回 {agent} → resumed；{error} / 抛错 / 超时 → resume-failed + message
-5. 每条分支都写审计（op: "restore-revive"），并把 revived / reviveCode / reviveMessage 带回结果行
+2. Session 不在注册表、但 Agent 还在（ctx.agents 里挂着同 id）→ 先 #releaseResidentAgent 清掉这条残影
+3. 宿主没有 sessionController.resolveAgent → no-resume-api（降级，不假装成功）
+4. await Promise.race([ resolveAgent(id), 超时 ])，超时 = reviveTimeoutMs（默认 8000ms）
+5. 返回 {agent} → 再校验 ctx.sessions.get(id) 真的有值，否则 agent-without-session
+   {error} / 抛错 / 超时 → resume-failed + message
+6. 每条分支都写审计（op: "restore-revive"），并把 revived / reviveCode / reviveMessage 带回结果行
 ```
 
 三条设计决定：
@@ -442,6 +445,23 @@ DSH 的宿主在客户端打开一个会话的事件流时，会把这个**冷�
   一个卡住的 resume 不允许把恢复请求一起挂住——`SerialQueue` 是串行的，挂住就等于所有人的删除/
   恢复/彻底删除一起挂住。超时之后那个 promise 仍然挂着 `.catch(() => {})`，免得它在很久以后变成
   未处理的拒绝。
+- **Session 与 Agent 是两个注册表，残影会让「复活成功」变成死局（1.8.1 修）。** 强制删除用
+  `ctx.sessions.store.get(id).detach()` 拿下的是 **Session**：写入从此被禁用（`dsh-session` 的
+  `append` 契约写明「writes … remain disabled after removal」），但 **Agent 条目还留在 `ctx.agents`**。
+  全宿主没有任何地方持有它的 dispose 能力——`ApiSessionAgentController.resumeObserved` 就是
+  `(await this.ctx.agents.resume({…})).agent`，把返回的 `AgentHandle` 直接丢掉——所以这条 Agent 会一直
+  驻留到进程结束。而 `resolveAgent()` → `liveAgent()` 只查 `ctx.agents.get(id)`、不校验 Session 是否还
+  活着，于是恢复时**把残影当成活会话还回来**（审计里 `resume` 与 `restore-revive` 的 1ms 同步返回就是
+  这条快路径），其后每一次 `prompt` 都走到 `agent.followup() → session.append()` 的「已移除」禁区，
+  被 `dsh-api-session-controller/src/commands.ts` 的 admit 捕获包成
+  `RemoteError('session/agent-busy', 'prompt rejected', {reason})`——界面上就是
+  `prompt rejected (session/agent-busy)`。
+  修法分两头：**删除时**调 `#releaseResidentAgent`（`agent.cancel({kind:'disposed'},{keepInbox:true})`
+  → `agents.detachEntered(entry)`，兜底 `store.delete`）；**恢复时**先清残影再 resume，并且 resume
+  之后校验 Session 真的回到了 `ctx.sessions`（否则记 `agent-without-session`，让用户重启，而不是假装
+  成功）。这一步依赖注册表的内部形状（`store` 是 `Map`、`detachEntered(entry)` 是 `enter()` 返回闭包的
+  本体），所以整段都在 try/catch 里，任何一条不符只会让结果变成 `no-registry` / `no-detach` / `failed`，
+  不会把删除或恢复打挂。
 - **驻留判定问注册表本身，不用 `isResident()`。** `isResident` 是 **fail-closed** 的：探测本身失败时
   按「可能驻留」返回 `true`——这对删除路径是对的（宁可拒绝也不误删），但在这里会把「注册表读不到」
   翻译成「会话还活着」，于是**跳过**复活，恢复又退回沉默的僵尸行。所以 `#reviveSession` 直接读
@@ -539,6 +559,7 @@ DSH 的 Remote 命名空间是**构建期**由 `@deepseek-ai/dsh-typert-generato
 | `sidebar.workspaces.session.menu.item` | `session-trash.delete-batch` | 600 | 「批量删除会话…」（带分隔线） |
 | `shell.overlay` | `session-trash.overlays` | — | 两步确认对话框、彻底删除对话框、撤销提示 |
 | `sidebar.panellist.actions` | `session-trash.more` | −20 | 侧栏「更多」菜单里的「回收站」行（排在宿主内置两行之前） |
+| `conversation.session.header.utilities` | `session-trash.viewer` | 40 | 会话头部的 `进行中` 按钮，点一下在下方弹出列表 |
 | `main`（keyed） | key `session-trash` | — | 回收站主面板页 |
 
 `shell.overlay` 是必须的：会话菜单行会随菜单卸载，对话框不能挂在行内。这也是 DSH 自己的重命名/归档对话框的做法。
@@ -703,6 +724,59 @@ tag.dataset.pluginCss = "dsh-session-trash/styles.css";  // 幂等键，避免�
 ```
 
 CSS 全部使用 DSH 自己的设计令牌（`--dsw-alias-label-primary`、`--dsw-alias-border-l3`、`--dsw-radius-md`、`--dsw-focus-ring-color`、`--dsw-font-xs-13` 等），因此自动跟随主题（含深色模式）而不是钉死自己的配色。图标按钮有 hover / focus-visible / disabled 三态，与既有 UI 的手感一致。
+
+### 7.7 会话总览（viewer，跨工作区只读列表）
+
+**它解决的是导航问题，不是删除问题**：会话一多、又散在不同工作区，侧栏一次只展开一个工作区，找「刚才那个还在跑的会话」要翻好几层。viewer 把「正在进行」的会话按工作区汇总成一页，点一条直接跳过去。
+
+#### 接缝选择
+
+| 需求 | 选择 | 为什么不是别的 |
+|---|---|---|
+| 入口（唯一） | `conversation.session.header.utilities`（list，session scope，id `session-trash.viewer`，order 40） | 用户明确要「点一下只出一个列表，不要占满正文」：header utilities 是会话头部右侧的一排按钮，天然可以挂一个按钮 + 下拉列表，不切换主区、不隐藏正在读的对话。`conversation.view` 会整页接管主区，被否；`shell.overlay` 的固定浮层被用户说「屏幕中央太丑」，被否；`sidebar.workspaces` 是 single 槽位（替换整棵工作区树），被否 |
+| 下拉实现 | 组件内 `position: fixed` 面板 + 透明遮罩 | 面板用 `getBoundingClientRect()` 贴到按钮下方右侧，不依赖滑动/裁剪；遮罩与 `Escape` 负责关闭。**不用 portal**：fixed 已足够，且不额外依赖 `react-dom` |
+| 层叠 | 遮罩 z-index 60、面板 61 | 高于会话内容与侧栏，低于宿主的模态（`Modal`） |
+| 列表实现 | 一个 `ViewerList` | 以后若再加一处入口，直接复用它，而不是另写一套渲染 |
+| 跳转 | `uiWorkspace.openSession(sessionId)` | 不自己改 URL/路由，跟随宿主的导航语义 |
+
+按钮上常驻文字「进行中」（`viewer.tab`），不只靠图标：用户此前的抱怨全部来自「找不到入口」，一个纯图标按钮在密集的头部图标里等于没入口。
+
+#### 数据来源（全部可选查找）
+
+| 来源 | 用途 | 缺失时 |
+|---|---|---|
+| `ctx.get("sessions").list` | 会话行（`displayTitle`、`cwd`、`running`、`blank`、`origin`、`updatedAt`、`retainedBy`） | 空列表 |
+| `ctx.get("workspaces").list` | 分组（`items[].sessionIds` / `title` / `path`）与归档集合 `archivedSessionIds` | 无分组，剩余会话进「未归入工作区」 |
+| `ctx.get("uiSession").sessionStatus` | 宿主派生的状态：`running`、`pendingInteraction.kind`、`completionUnread` | 退化为行上的 `running` |
+| `ctx.get("uiWorkspace").mainReference` | 高亮当前会话 | 无高亮 |
+
+三者都是 `{ getSnapshot, subscribe }` 形状，用一个 `useObserved(source, fallback)`（`useState` + `useEffect` 订阅）接进组件，不需要额外服务。**为什么不用声明式 inject**：这些服务在个别组合里可能不存在，而 `inject` 缺失会让整个 entry 不激活；viewer 是便利面，宁可自己降级。
+
+#### 派生规则（纯函数，全部可单测）
+
+```
+窗口起点：30m→now-30min；2h→now-2h；today→本地零点；all→-Infinity
+可见性：origin!=="subagent" && (blank!==true || 是当前会话) && 不在 archivedSessionIds
+进列表：scope==="all" || 硬信号(rank<3) || updatedAt>=窗口起点
+rank：0 待你操作(pendingInteraction) / 1 运行中 / 2 有新回复 / 3 仅最近活跃
+排序：rank 升序，再 updatedAt 降序；分组按宿主顺序，孤立会话垫底
+```
+
+「硬信号」优先于时间窗，是这次设计的核心取舍：只按时间窗会出现「跑完了立刻消失」，只按 `running` 又会出现「刚停下就找不到」。三个状态里 `pendingInteraction` 最值钱——它意味着**现在不回去处理，会话就卡在那里**，所以排第一。
+
+按钮角标只数 `rank < 3` 的行，不数「只是最近活跃」的行：角标回答的是「有多少事在等我」，不是「列表有多长」。
+
+#### 只读边界
+
+viewer 唯一的副作用是 `openSession`。没有删除、归档、重命名、置顶，也不写 store 之外的持久状态。store 里只放三个 UI 状态：`{open, scope, query}`（与删除/回收站共用同一个 store 实例，所以四个注册席位共享同一份状态：overlays / 更多行 / 主面板 / 会话头部按钮）。
+
+**一个 handle 只能挂在一个作用域**：渲染器在挂载时按键值记住 handle 的作用域，同一个 handle 再挂到另一个作用域会直接抛
+`store handle mounted under "conversation.input.dock" (scope "session") is already mounted under scope "root". — one handle, one scope`，注册随之失败。
+根作用域的席位（overlays / 更多行 / 主面板）用 `storeSeat`，会话作用域的头部按钮用同一实例的**第二个 handle** `storeSeatSession`；两者 `create()` 返回同一个对象，所以状态仍然只有一份。这条规则由客户端测试「one handle per scope」守住。
+
+#### 状态与定时器
+
+`VIEWER_TICK_MS = 30s`：列表里「5 分钟前」这类相对时间与时间窗都随钟变化，按钮挂载期间按 30 秒重算；卸载即清定时器。面板只在按钮自己的 `useEffect` 里测量一次锚点，并跟随 `resize` / 滚动重测。只读数据、只算纯函数，不写任何东西。
 
 ---
 

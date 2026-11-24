@@ -76,7 +76,7 @@
 
 > 用例 1、2 是本套测试中最重要的两个：它们是防止「复刻函数悄悄偏离上游」的唯一回归锚点。
 
-### 2.2 `tests/host/trash-store.test.js`（18）
+### 2.2 `tests/host/trash-store.test.js`（21）
 
 | # | 用例 | 断言要点 |
 |---|---|---|
@@ -99,7 +99,7 @@
 | 17 | 审计日志 NDJSON | trash/restore/purge/自定义记录齐全；每行含 ts/tsIso；最新在前 |
 | 18 | 容器校验 | 正则与 `isInside` 的前缀邻居、自身、父子、`..` 行为 |
 
-### 2.3 `tests/host/service.test.js`（20）
+### 2.3 `tests/host/service.test.js`（29）
 
 | # | 用例 | 断言要点 |
 |---|---|---|
@@ -123,10 +123,11 @@
 | 18 | 列表区分可恢复与损坏 | 损坏项进 `broken`，`brokenCount = 1` |
 | 19 | 删除不存在的会话 | `not-found`，registry 无调用，回收站为空 |
 | 20 | 无持久化服务时的降级 | `canDelete: false`；删除请求 `not-found` |
+| 21 | **强制删除连 Agent 一起拿下** | `ctx.agents` 里同 id 的条目被移除（`store.size === 0`）；`agent.cancel` 收到 `{kind:'disposed'}` 与 `keepInbox: true`（不往已移除的日志里写）；结果行 `agentReleased: "released"`；审计行 `agentRelease: "released"`、`agentReleased: true` |
 
-### 2.3b `tests/host/restore-revive.test.js`（6）
+### 2.3b `tests/host/restore-revive.test.js`（8）
 
-恢复把文件搬回来之后必须把会话**挂回运行时**（§5.6）。这 6 例都带自己的假 `sessionController`，
+恢复把文件搬回来之后必须把会话**挂回运行时**（§5.6）。这 8 例都带自己的假 `sessionController`，
 并用 `reviveTimeoutMs` 把超时压到毫秒级：
 
 | # | 用例 | 断言要点 |
@@ -137,8 +138,10 @@
 | 4 | **仍驻留的会话不重复 resume** | 注册表命中 → `resolveAgent` 调用 0 次；`reviveCode: "already-live"` |
 | 5 | **宿主没有 resume 接口时降级** | `reviveCode: "no-resume-api"`；文件照常恢复、`ok: true` |
 | 6 | **复活的成败写审计** | 一条 `op: "restore-revive"`，`outcome` 与原因码正确，含 `trashId`/`sessionId`/`actor` |
+| 7 | **恢复先清 Agent 残影再 resume** | 假 `agents` 里预置同 id 条目、假 `sessions` 为空：恢复时残影被 `cancel`（`{kind:'disposed'}`）并从注册表移除，随后仍以该 id 调用 `resolveAgent`；`reviveCode: "resumed"` |
+| 8 | **只有 Agent、没有 Session 不算复活成功** | `resolveAgent` 返回 agent 但不发布 Session → `revived: false`、`reviveCode: "agent-without-session"`、`reviveMessage` 含「重启」；恢复本身仍 `ok: true` |
 
-### 2.4 `tests/host/locate.test.js`（16）
+### 2.4 `tests/host/locate.test.js`（17）
 
 | # | 用例 | 断言要点 |
 |---|---|---|
@@ -158,7 +161,7 @@
 | 13 | `waitForRelease` 超时 | `false`，且确实等待了 ≥ 阈值 |
 | 14 | `waitForRelease` 观察到中途释放 | `true` |
 
-### 2.5 `tests/host/routes.test.js`（20）
+### 2.5 `tests/host/routes.test.js`（23）
 
 真实 HTTP 服务器 + 真实 `fetch`，验证路由层的可观测行为。
 
@@ -176,14 +179,14 @@
 | 19 | 审计日志接口 | 含 `trash:ok` 与 `delete:refused` |
 | 20 | `enabled: false` | 每个动作 404 `disabled`，且什么都没搬 |
 
-### 2.6 `tests/client/bundle.test.js`（38）
+### 2.6 `tests/client/bundle.test.js`（55）
 
 | # | 用例 | 断言要点 |
 |---|---|---|
 | 1 | **加载产物：id、require 集合、inject** | id = `dsh-session-trash`；require 恰为 3 个平台模块；`inject` 为 `[]` |
 | 2 | 会话菜单两项的 id/order/locale | 500 与 600，locale = `sessionTrash`，组件是函数 |
-| 3 | overlay / 更多菜单行 / keyed main 注册 | `session-trash.overlays`；`sidebar.panellist` 缺席；`sidebar.panellist.actions` id `session-trash.more`（order −20、无 priority）；main 的 `key` = `session-trash` |
-| 4 | **所有注册共享同一 store 实例** | 两个声明 store 的注册项 `.create()` 返回同一对象 |
+| 3 | overlay / 更多菜单一行 / 头部按钮 / keyed main 注册 | `session-trash.overlays`；`sidebar.panellist` 缺席；`sidebar.panellist.actions` 仅一行（`session-trash.more` order −20、无 priority）；`conversation.session.header.utilities` 的 `session-trash.viewer` order 40；`conversation.view`、`sidebar.footer.action`、`conversation.input.dock` 均无本插件的行；main 的 `key` = `session-trash` |
+| 4 | **所有注册共享同一 store 实例，且一个 handle 只挂一个作用域** | 四个声明 store 的注册项（overlay / 主面板 / 更多行 / 头部按钮）`.create()` 返回同一对象；会话 seat 与根 seat 是不同 handle 对象、同一实例 |
 | 5 | **缺 layout 服务时破坏性入口仍在** | 菜单、会话 overlay 与「更多」菜单行仍注册；`main` 缺席（降级而非崩） |
 | 6 | 大小与时间文案 | B/KB/MB；刚刚/分钟/小时/天 |
 | 7 | 同意判定与活动扁平化 | `isDeletable` / `needsConsent` / `activityRows`（turn、job items） |
@@ -218,6 +221,13 @@
 | 35 | **渲染出的行标签就是真正适用的那一个** | 替身 React 渲染 `DeletePickStep`：忙的会话出「仍有进行中的工作」，有定时任务的会话出「N 个定时任务会投递到此会话」，被运行时持有的**不出任何标签**且三行都仍列出 |
 | 35b | **有定时任务时按钮不改名** | 只带 schedule 家族的单会话：`consentCount` 1、`forceCount` 0、`needsForce` false；渲染出的说明含「定时任务」「不会自动恢复」，且**不含**「强制删除」 |
 | 36 | **该问的才问，该释放的照样释放** | `needsConsent`：`resident` 不算、`running === true` 算、状态未知算、**`schedule` 家族算**；`needsForce`：schedule 家族不算；`needsRelease`：`resident` / 任意 activity / 未知全为真；`isQuickDelete`：仅被运行时持有的为 true、被定时任务指向的为 **false** |
+| 37 | **会话总览：窗口档位** | `viewerWindowStart`：30 分钟 / 2 小时 / 今天（本地零点）/ 全部（−∞）；未知档位回落 2 小时 |
+| 38 | **会话总览：分组、等级与可见性** | `viewerGroups`：按 Workspace 分组、没有合格行的组不出现、不属于任何工作区的会话进末尾组；rank（待操作 0 / 运行中 1 / 未读 2 / 最近 3）再按 `updatedAt` 倒序；subagent、已归档、非当前空白会话被排除；「全部」不看窗口但仍守可见性；搜索按标题 / 工作区名 / 路径 |
+| 39 | **会话总览：徽标只数硬信号** | `viewerAttentionCount`：运行中 + 未读计入，仅「最近活跃」不计入；sessions 缺失时为 0 |
+| 40 | **会话总览：入口只有头部按钮** | 注册断言 `conversation.input.dock` 与 `conversation.view` 都没有本插件的行；`conversation.session.header.utilities` 的 id/order 正确 |
+| 41 | **会话总览：按钮开合、列表渲染、跳转与筛选** | 渲染 `ActivityMenu`：关闭态为 `dsh-trash-now` 且无面板；点按钮后 store `open=true`、出现 `dsh-trash-nowPanel` 且内含 `ViewerList`；渲染 `ViewerList`：一个分组、窗口外的行不出现、行文案「运行中」；点击行只调用 `openSession` 并把 `open` 置回 false；点遮罩关闭；档位 chip 的 `aria-pressed` 反映当前档位；切「全部」多出窗口外的行；搜索输入写入 store |
+| 42 | **会话总览：中英文案** | `viewer.*` 在 zh 与 en 都存在且非空；四个窗口档位都有文案 |
+| 43 | **会话总览：一个实例两个 handle** | store 初值 `open: false`、`scope: "2h"`、`query: ""`；所有席位 `create()` 返回同一实例；根作用域与会话作用域的 handle 是不同对象（渲染器要求「一个 handle 只挂一个作用域」） |
 
 ### 2.6b `tools/render-partitions.mjs`（开发工具，不进 `npm test`）
 
@@ -244,7 +254,21 @@ DSH_WEB_URL=http://127.0.0.1:59702 node tools/render-consent-tags.mjs   # 现取
 
 输出 `/tmp/consent-tags.html`；控制台逐行打印每个会话的 `resident` / `activity` / 最终标签。
 
-### 2.7 `tests/host/regressions.test.js`（17）
+### 2.6d `tools/render-viewer.mjs`（开发工具，不进 `npm test`）
+
+会话总览的价值一半在视觉：整页的分组头、标签与相对时间并排、当前会话高亮。替身 React 只能断言结构，
+所以这个工具用**真 React** 把面板与触发按钮渲染成静态 HTML，并带上插件自己的样式表与一套 `--dsw-*` 令牌
+（浅色 + 深色两页）。数据是一份手工构造的真实形状快照：两个工作区、一个等确认、一个运行中、一个有未读完成、
+几个仅最近活跃、一个更早的会话（只在「全部」出现）、一个不属于任何工作区的会话（末尾「未归入工作区」组）。
+
+```
+node tools/render-viewer.mjs     # 写出 /tmp/viewer.html 与 /tmp/viewer-dark.html
+```
+
+控制台打印分组数与各场景行数（2 小时 5 行 / 全部 6 行 / 搜索 1 行 / 搜不到时空状态），用来确认筛选与空状态
+真的走到了，而不是只画了一个空壳。
+
+### 2.7 `tests/host/regressions.test.js`（37）
 
 对抗性复核发现的每个缺陷都在这里有对应用例，且**每一条都能对修复前的实现失败**。
 
@@ -276,13 +300,14 @@ DSH_WEB_URL=http://127.0.0.1:59702 node tools/render-consent-tags.mjs   # 现取
 | R23 | 干净删除仍必须清除归档 id → 否则已删除的会话留在「显示已归档」里 |
 | R24 | 恢复一个强制删除的会话 → 断言它留下的归档 id 被清掉，会话可见 |
 
-### 2.8 `tests/integration/render.test.js`（3，可选层）
+### 2.8 `tests/integration/render.test.js`（5，可选层）
 
 | # | 用例 | 断言要点 |
 |---|---|---|
 | 1 | React 可用性探测 | 不可用时整层 `SKIP`（不假装通过） |
-| 2 | **全部注册项在真实 React 下渲染** | 5 个注册项 × 各自状态的组合（overlay 的空态/第一步/第二步含同意/单会话被阻塞/彻底删除弹窗/撤销提示；面板的加载/空/有数据）均不抛错 |
+| 2 | **全部注册项在真实 React 下渲染** | 6 个注册项 × 各自状态的组合（overlay 的空态/第一步/第二步含同意/单会话被阻塞/彻底删除弹窗/撤销提示；面板的加载/空/有数据）均不抛错 |
 | 3 | **渲染结果承载真实内容** | 菜单行含 `menu.delete` 与 `data-danger="true"`；面板含标题 `Alpha`、格式化后的 `2 KB`、超期标记、损坏计数、删除时长、日志条目；空状态含引导文案；读取失败含 `role="alert"` |
+| 4 | **会话总览在真实 React 下渲染** | 关闭态：`dsh-trash-now` 存在、`aria-expanded="false"`、无 `dsh-trash-nowPanel`；打开态：面板出现、`role="dialog"`、行与默认「2 小时」chip 的 `aria-pressed="true"` 都在 |
 
 本层依赖真实 React，而 React 由 DSH 运行时提供、不是本包的依赖，因此设计为**自动跳过**而不是失败。
 
@@ -309,6 +334,13 @@ DSH_WEB_URL=http://127.0.0.1:59702 node tools/render-consent-tags.mjs   # 现取
 | AC-10 恶意 id 无法触达文件系统 | 编码 9、14；回收站 2、10；定位 7、8、8b、9、9b |
 | AC-11 崩溃窗口自愈或明确报错 | 回收站 11、12、13 |
 | AC-12 服务缺失时页面仍可启动 | 客户端 1、5 |
+| AC-36 会话总览跨工作区列出「进行中」会话 | 客户端 37、38、39；渲染 4 |
+| AC-37 点一行进会话且只读；当前会话高亮；跳转后不自动收起 | 客户端 40、41 |
+| AC-38 不占用右栏与其他宿主控件、旧入口已移除 | 客户端 3、4；渲染 4 |
+| AC-38a 会话作用域用独立 handle（同一实例） | 客户端 4、43 |
+| AC-38b 点开才出现列表、点一行即关闭 | 客户端 42、43；渲染 4 |
+| AC-38b 点开才出现列表、点一行即关闭 | 客户端 3、41；渲染 4 |
+| AC-39 中英文案齐备 | 客户端 42 |
 | AC-13 原有四项功能不受影响 | 客户端 2（只新增 entry）；§4 人工回归 |
 
 ---
@@ -324,6 +356,10 @@ DSH_WEB_URL=http://127.0.0.1:59702 node tools/render-consent-tags.mjs   # 现取
 | 对话框不被菜单卸载 | 从会话菜单打开删除对话框后移动鼠标 | 对话框保持，不随菜单消失 |
 | 撤销提示 | 删除单个会话后点击「撤销」 | 会话回到原位置，侧栏重新出现该行 |
 | 侧栏回收站入口 | 点击侧栏「回收站」 | 主区域打开回收站面板，标题与计数正确 |
+| 会话总览整页 | 点会话顶部 `进行中` 标签 | 整页列表铺满主区：标题、只读说明、档位、搜索、分组齐全；切回 `对话` 不丢会话 |
+| 会话总览跳转 | 点列表里另一个工作区的会话 | 跳到该会话；两个入口的当前行高亮一致 |
+| 会话总览窗口与搜索 | 依次切四个档位，再输入关键词 | 行数随档位变化；「全部」列出更早的会话；搜索按标题 / 工作区名 / 路径过滤 |
+| 会话总览主题与键盘 | 切深色主题；Tab 遍历；回车/空格；Esc | 配色跟随令牌；按钮与行焦点可见；Esc 关闭面板；点遮罩关闭 |
 | 原功能回归 | 依次执行置顶、重命名、分叉、归档/取消归档 | 行为与安装前一致 |
 | 归档后的会话删除 | 先把会话归档，再删除 | 成功后归档集合中不再有该 id（可通过 `workspace.json` 核对） |
 | 大回收站 | 放入 50+ 条目后打开面板 | 列表滚动流畅，刷新在合理时间内返回 |
@@ -336,8 +372,8 @@ DSH_WEB_URL=http://127.0.0.1:59702 node tools/render-consent-tags.mjs   # 现取
 ```bash
 cd "~/.dsh/plugins/dsh-session-trash"
 
-# 全部（137 必测 + 3 可选项）。串行执行是刻意选择：默认的并行文件执行在
-# 六文件规模下会间歇性不退出（子集与串行都稳定），串行总耗时仍约 2 秒。
+# 全部（204 必测 + 5 可选项 = 209）。串行执行是刻意选择：默认的并行文件执行在
+# 六文件规模下会间歇性不退出（子集与串行都稳定），串行总耗时约 7 秒。
 node --test --test-concurrency=1 "tests/host/*.test.js" "tests/client/*.test.js" "tests/integration/*.test.js"
 
 # 真实 React 渲染检查（可选，需在别处装 react@18.3.1 + react-dom@18.3.1）
@@ -360,18 +396,18 @@ node --test --test-concurrency=1 --test-name-pattern="崩溃" "tests/host/*.test
 
 ```
 $ node --test --test-concurrency=1 "tests/host/*.test.js" "tests/client/*.test.js" "tests/integration/*.test.js"
-# tests 171
-# pass 167
+# tests 209
+# pass 204
 # fail 0
-# skipped 4          (真实 React 层；未安装 React 时跳过)
-# duration_ms ~4400
+# skipped 5          (真实 React 层；未安装 React 时跳过)
+# duration_ms ~6900
 
 $ NODE_PATH=/tmp/react-check/node_modules node --test --test-concurrency=1 "tests/host/*.test.js" "tests/client/*.test.js" "tests/integration/*.test.js"
-# tests 171
-# pass 171
+# tests 209
+# pass 209
 # fail 0
 # skipped 0
-# duration_ms ~4400
+# duration_ms ~7000
 ```
 
 `/tmp/reactprobe` 是自备的 React 探针环境（`react` + `react-dom`，本包不依赖它们）；该次运行把 `tests/integration/render.test.js`

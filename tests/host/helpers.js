@@ -111,6 +111,46 @@ export function fakeWorkspaceRegistry({ archived = [], pinned = [], workspaces =
 }
 
 /**
+ * A fake `agents` registry with the shape the plugin's release path relies on.
+ *
+ * The real registry keeps a `store` map of entries and removes one by calling
+ * `detachEntered(entry)` — the body of the detach closure `enter()` hands out.
+ * Nothing in the host calls it for a forced delete, which is what strands an
+ * Agent after the Session is gone; these fakes let a test drive that strand and
+ * its repair.
+ *
+ * @param {string[]} [live] - ids that have a resident Agent.
+ * @returns {object} the fake registry.
+ */
+export function fakeAgents(live = []) {
+  const store = new Map();
+  /** Every cancellation the release path requested, in order. */
+  const cancelled = [];
+  for (const id of live) {
+    store.set(id, {
+      id,
+      agent: {
+        id,
+        cancel(cause, options) {
+          cancelled.push({ id, cause, options });
+        }
+      }
+    });
+  }
+  return {
+    store,
+    cancelled,
+    get(id) {
+      return store.get(id)?.agent;
+    },
+    detachEntered(entry) {
+      if (store.get(entry.id) !== entry) return;
+      store.delete(entry.id);
+    }
+  };
+}
+
+/**
  * A fake `sessions` registry; ids listed in `resident` are reported as live.
  *
  * It mirrors the shape the host's live registry really has: a `store` map whose
@@ -126,7 +166,9 @@ export function fakeSessions(resident = []) {
   const store = new Map();
   /** Recording of flush/detach order, so a test can assert the barrier runs first. */
   const order = [];
-  for (const id of resident) {
+  /** Publish one session the way a successful resume does. */
+  const enter = (id) => {
+    if (store.has(id)) return;
     const entry = {
       id,
       session: { id },
@@ -139,11 +181,14 @@ export function fakeSessions(resident = []) {
       }
     };
     store.set(id, entry);
-  }
+    live.add(id);
+  };
+  for (const id of resident) enter(id);
   return {
     live,
     store,
     order,
+    enter,
     get(id) {
       return live.has(id) ? { id } : undefined;
     },

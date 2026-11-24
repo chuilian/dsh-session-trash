@@ -24,6 +24,7 @@ DSH 侧栏的会话菜单只有 **置顶 / 重命名 / 分叉 / 归档** 四项�
 - **回收站**：删除是「移到回收站」而不是抹除，可随时恢复；侧栏「更多」菜单里有独立的回收站面板。
 - **彻底删除**：确认弹窗里点 **确认彻底删除** 即执行，不再有额外的勾选步骤。
 - **审计日志**：删除、恢复、彻底删除、以及每一次拒绝，都留痕。
+- **会话总览**：会话头部右侧多一枚 **进行中** 按钮，点开是跨工作区的会话清单（按工作区分组、默认看最近 2 小时），点一条直接跳过去继续聊。列表是弹出式，不占正文。只读，不改任何会话状态。
 
 ---
 
@@ -82,8 +83,9 @@ dsh plugin --profile <profile> add link:/absolute/path/to/dsh-session-trash
 ### 安装后验证
 
 1. 刷新页面。
-2. 侧栏的 **更多** 菜单里应出现 **回收站** 行。
+2. 侧栏的 **更多** 菜单里应出现 **回收站** 一行。
 3. 任意会话行的 **「…」菜单** 中应出现 **删除会话** 与 **批量删除会话…**。
+4. 打开任意会话后，头部右侧那一排图标里应多出 **进行中**（列表图标 + 文字）；点一下在下方弹出跨工作区的会话总览。
 
 若页面显示 "Failed to load plugins"，请参见 [故障排查](#故障排查)。
 
@@ -166,7 +168,9 @@ rm -rf ~/.dsh/session-trash
 5. 恢复同时会把会话**挂回 DSH 运行时**（调用宿主公开的 `sessionController.resolveAgent`），所以恢复完就能直接接着聊，不需要重启。
    删除前正开着的那个会话会重新回到屏幕上。
 
-> 如果复活失败（宿主没有该接口、resume 报错或超时 8 秒），恢复**仍然算成功**——文件已经回来了——但提示条会变成警告并写明原因，出路是**重启 DSH**，启动时宿主会重新扫描会话目录。
+> 如果复活失败（宿主没有该接口、resume 报错、resume 之后会话并没有真的回到运行时，或超时 8 秒），恢复**仍然算成功**——文件已经回来了——但提示条会变成警告并写明原因，出路是**重启 DSH**，启动时宿主会重新扫描会话目录。
+>
+> **为什么还要额外检查「会话真的回来了」**：DSH 的会话（Session）和它的 Agent 是两个注册表。强制删除只能拿下 Session，Agent 注册表里没有公开的「按 id 删掉」接口，于是它可能留成一条残影；之后再恢复时，`resolveAgent()` 会**把这条残影当成活会话还回来**，而残影写的是一个已经被移除的 Session——你一发消息就得到 `prompt rejected (session/agent-busy)`。所以恢复时会先把残影从 Agent 注册表里清掉（先 `cancel`，再走注册表自己的 `detachEntered`），再要求宿主重新 resume，并校验 resume 之后 Session 确实回到了运行时。
 
 > **如果原路径已被占用**（例如删除后又创建了同名会话），该条目的恢复会被**拒绝**，并保留在回收站中——插件绝不覆盖或合并两个会话目录。你可以先把占用该路径的会话处理掉，再回来恢复。
 
@@ -190,6 +194,28 @@ rm -rf ~/.dsh/session-trash
 ```
 
 每行一条 JSON，包含时间、操作（`trash` / `restore` / `purge` / `delete`）、结果（`ok` / `refused` / `failed`）、会话 id、回收站 id、原因码与操作者标签。
+
+---
+
+### 6. 会话总览（跨工作区）
+
+同时开着一堆会话、又散在不同工作区时，不用逐个去翻侧栏。
+
+入口只有一个：**会话头部右侧的 `进行中` 按钮**（列表图标 + 文字，排在头像/更多那一排里）。点一下就在按钮下方弹出列表，正文留在原地；点其中一条直接跳到那个会话，列表自动收起。
+
+- 把所有工作区里**正在进行**的会话列在一起，按工作区分组；组内先排「在等你的」，再排最近活跃的。
+- 点某一行即跳到那个会话继续聊。列表不写入任何东西，也不改动会话状态。
+
+「正在进行」按两层判定：
+
+| 层 | 条件 | 是否一定进列表 |
+|---|---|---|
+| 硬信号 | 等你操作（待确认 / 待审阅 / 待回答）、运行中、有新回复 | 一定进，且排在前面 |
+| 时间窗 | 最近一次消息时间落在窗口内，**默认 2 小时** | 窗口内才进 |
+
+- 列表顶部可切 **30 分钟 / 2 小时 / 今天 / 全部**。「全部」不看时间窗，但仍然**不列**已归档会话、空白占位（还没聊过的新会话页）和子代理会话——与侧栏的可见性规则一致。
+- 顶部搜索框按会话标题、工作区名或路径过滤。
+- 列表是只读的入口：唯一动作是切换会话，不会删除、归档、重命名任何东西。
 
 ---
 
@@ -328,6 +354,10 @@ rm -rf ~/.dsh/session-trash
 - 该会话在当前页面仍是活动的。切换到另一个会话（或删掉别的会话）后重试；插件随后会等待它释放。
 - 你正在查看的会话需要先失焦，这是为了避免运行中的会话在文件被移走后重建残缺日志。
 
+**恢复后一发消息就报 `prompt rejected (session/agent-busy)`**
+
+- 这是旧版本留下的残影：那条会话的 Session 已经被删除，但它的 Agent 还在当前进程的注册表里，恢复时被当成活会话还回来，消息于是写进了一个「已被移除」的日志。1.8.1 起恢复会先清掉这条残影；已经处在这个状态的会话，**重启一次 DSH** 即可恢复正常，之后反复删除/恢复不会再触发。
+
 **恢复失败，提示原路径已占用**
 
 - 删除后又在同一工作区创建了会话，占用了原目录。先处理占用方，再恢复；回收站条目不会因此丢失。
@@ -354,7 +384,7 @@ rm -rf ~/.dsh/session-trash
 ```bash
 cd dsh-session-trash   # 克隆下来的仓库目录
 
-# 全部测试（137 个必测项，无需 npm install；串行执行以保证确定性）
+# 全部测试（209 个，其中 204 个必测；无需 npm install；串行执行以保证确定性）
 node --test --test-concurrency=1 "tests/host/*.test.js" "tests/client/*.test.js" "tests/integration/*.test.js"
 
 # 仅宿主 / 仅客户端
@@ -380,11 +410,11 @@ dsh-session-trash/
 │   │   ├── service.js      # 安全守卫、记账清理、批次语义
 │   │   ├── access.js       # loopback / 受信任主机访问控制
 │   │   └── routes.js       # /session-trash HTTP 接口
-│   └── client.js           # 浏览器端：菜单项、单步确认、批量、回收站面板、样式
+│   └── client.js           # 浏览器端：菜单项、单步确认、批量、回收站面板、会话总览、样式
 ├── tests/
-│   ├── host/               # 146 个（含 regressions.test.js：复核缺陷的回归测试）
-│   ├── client/             # 50 个
-│   └── integration/        # 4 个（真实 React：SSR 不抛 + 代真实点击驱动控件，需要时自动跳过）
+│   ├── host/               # 149 个（含 regressions.test.js：复核缺陷的回归测试）
+│   ├── client/             # 56 个（含会话总览的派生逻辑与渲染）
+│   └── integration/        # 5 个（真实 React：SSR 不抛 + 代真实点击驱动控件，需要时自动跳过）
 └── docs/
     ├── SPEC.md             # 功能规格说明书
     ├── ARCHITECTURE.md     # 架构设计与技术方案
@@ -407,14 +437,18 @@ adds deletion without patching DSH.
   `shell.overlay`, a `回收站` row in the sidebar's 更多 menu and its main panel, token-based CSS,
   and an undo flow. The dialog releases the view's reference to the target first, because a session
   a view still holds cannot be disposed by the host.
+- **Session overview** (`lib/client.js`): a `进行中` button in the Session header's utility row that
+  drops a list down over the conversation. It collects the Sessions running, waiting on the user, or
+  updated inside the 2-hour window (30 min / 2 h / today / all), across every Workspace and grouped
+  like the sidebar. A row opens its Session and closes the list; nothing else is written.
 - **Safety**: it refuses to move a directory a live writer may still own *unless the user has
   consented to stopping that work* — and once they have, the delete always completes (stop →
   archive to release → bounded wait → force, all recorded). It refuses symlinks and any path
   outside the session store, never overwrites on restore, requires an explicit acknowledgement to
   purge, audits every mutation and refusal to an append-only NDJSON log, and never stops a user's
   work and then refuses to delete.
-- **Zero dependencies, no build step.** 196 tests run with `node --test` alone, plus a
-  render check against real React 18 (self-skips when React is absent; 200 total with it).
+- **Zero dependencies, no build step.** 209 tests run with `node --test` alone; the optional render
+  layer (5 cases against real React 18) self-skips when React is absent, and all 209 pass with it.
 
 ## License
 
