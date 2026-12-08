@@ -179,7 +179,7 @@
 | 19 | 审计日志接口 | 含 `trash:ok` 与 `delete:refused` |
 | 20 | `enabled: false` | 每个动作 404 `disabled`，且什么都没搬 |
 
-### 2.6 `tests/client/bundle.test.js`（55）
+### 2.6 `tests/client/bundle.test.js`（61）
 
 | # | 用例 | 断言要点 |
 |---|---|---|
@@ -221,13 +221,19 @@
 | 35 | **渲染出的行标签就是真正适用的那一个** | 替身 React 渲染 `DeletePickStep`：忙的会话出「仍有进行中的工作」，有定时任务的会话出「N 个定时任务会投递到此会话」，被运行时持有的**不出任何标签**且三行都仍列出 |
 | 35b | **有定时任务时按钮不改名** | 只带 schedule 家族的单会话：`consentCount` 1、`forceCount` 0、`needsForce` false；渲染出的说明含「定时任务」「不会自动恢复」，且**不含**「强制删除」 |
 | 36 | **该问的才问，该释放的照样释放** | `needsConsent`：`resident` 不算、`running === true` 算、状态未知算、**`schedule` 家族算**；`needsForce`：schedule 家族不算；`needsRelease`：`resident` / 任意 activity / 未知全为真；`isQuickDelete`：仅被运行时持有的为 true、被定时任务指向的为 **false** |
-| 37 | **会话总览：窗口档位** | `viewerWindowStart`：30 分钟 / 2 小时 / 今天（本地零点）/ 全部（−∞）；未知档位回落 2 小时 |
-| 38 | **会话总览：分组、等级与可见性** | `viewerGroups`：按 Workspace 分组、没有合格行的组不出现、不属于任何工作区的会话进末尾组；rank（待操作 0 / 运行中 1 / 未读 2 / 最近 3）再按 `updatedAt` 倒序；subagent、已归档、非当前空白会话被排除；「全部」不看窗口但仍守可见性；搜索按标题 / 工作区名 / 路径 |
+| 37 | **会话总览：窗口档位** | `viewerWindowStart`：2 小时 / 今天（本地零点）/ 昨天（前一日零点，覆盖今天+昨天）；内部 `all`（−∞）哨兵仍可用；已移除的 `30m` 与未知档位回落 2 小时 |
+| 38 | **会话总览：分组、等级与可见性** | `viewerGroups`：按 Workspace 分组、没有合格行的组不出现、不属于任何工作区的会话进末尾组；rank（待操作 0 / 运行中 1 / 未读 2 / 最近 3）再按 `updatedAt` 倒序；subagent、已归档、非当前空白会话被排除；内部 `all` 不看窗口但仍守可见性；搜索按标题 / 工作区名 / 路径 |
 | 39 | **会话总览：徽标只数硬信号** | `viewerAttentionCount`：运行中 + 未读计入，仅「最近活跃」不计入；sessions 缺失时为 0 |
 | 40 | **会话总览：入口只有头部按钮** | 注册断言 `conversation.input.dock` 与 `conversation.view` 都没有本插件的行；`conversation.session.header.utilities` 的 id/order 正确 |
-| 41 | **会话总览：按钮开合、列表渲染、跳转与筛选** | 渲染 `ActivityMenu`：关闭态为 `dsh-trash-now` 且无面板；点按钮后 store `open=true`、出现 `dsh-trash-nowPanel` 且内含 `ViewerList`；渲染 `ViewerList`：一个分组、窗口外的行不出现、行文案「运行中」；点击行只调用 `openSession` 并把 `open` 置回 false；点遮罩关闭；档位 chip 的 `aria-pressed` 反映当前档位；切「全部」多出窗口外的行；搜索输入写入 store |
-| 42 | **会话总览：中英文案** | `viewer.*` 在 zh 与 en 都存在且非空；四个窗口档位都有文案 |
+| 41 | **会话总览：按钮开合、列表渲染、跳转与筛选** | 渲染 `ActivityMenu`：关闭态为 `dsh-trash-now` 且无面板；点按钮后 store `open=true`、出现 `dsh-trash-nowPanel` 且内含 `ViewerList`；渲染 `ViewerList`：一个分组、窗口外的行不出现、行文案「运行中」；点击行只调用 `openSession` 并把 `open` 置回 false；点遮罩关闭；三个档位 chip 的 `aria-pressed` 反映当前档位（默认 2 小时）；切「昨天」多出窗口外的行；搜索输入写入 store |
+| 42 | **会话总览：中英文案** | `viewer.*` 在 zh 与 en 都存在且非空；三个窗口档位（2h/today/yesterday）都有文案 |
 | 43 | **会话总览：一个实例两个 handle** | store 初值 `open: false`、`scope: "2h"`、`query: ""`；所有席位 `create()` 返回同一实例；根作用域与会话作用域的 handle 是不同对象（渲染器要求「一个 handle 只挂一个作用域」） |
+| 44 | **会话总览：没点过的会话钉住不消失** | `viewerGroups` 带显式 `seen` 集合：旧会话未点过 → 即使超出 2 小时窗口仍在列表；点过（`seen` 含其 id）→ 按普通时间窗消失；硬信号（待操作）即使点过且旧也仍在；内部 `all` 不看窗口；不传 `seen` 保持旧行为 |
+| 45 | **会话总览：已读标记持久化** | `markViewerSeen` 写入 `localStorage` 的 `VIEWER_SEEN_KEY`，重复调用幂等；`loadViewerSeen` 重新读出同一集合；null / 空串被忽略 |
+| 46 | **会话总览：状态色标映射** | `viewerTone`：待操作 → `warn`（警示）、运行中 → `success`（绿）、有新回复 → `accent`（强调）、仅最近 → `neutral`（中性）；面板标题栏计数与档位/搜索分隔线在渲染结构里存在 |
+| 47 | **会话总览：任何方式打开都算点过（纯函数）** | `markViewerSeenFromSelection` 读 `{sessionId}` 落标记、幂等、空 id / 空快照 / 只有 subagentAddress 时忽略；`viewerSelectionSource` 在 `selection` / `current` 下找到可订阅快照，缺字段或抛错时返回 null |
+| 48 | **会话总览：任何方式打开都算点过（组件）** | 真 React stub 挂 `ActivityMenu`：挂载时读当前 selection 并标记该会话；订阅 selector，切换 selection（模拟侧栏/搜索打开别的会话）后新会话也被标记；`uiWorkspace` 无 selection 时不订阅也不崩 |
+| 49 | **批量对话框长列表不溢出屏幕** | 注入样式断言：`.dsh-trash-dialog` 有 `max-height`、`.dsh-trash-dialogContent` 有 `min-height:0`、只有 body 内的 `.dsh-trash-groups` 有 `overflow-y:auto`、`.dsh-trash-groupHead` 为 `position:sticky`；`DialogShell` 把 `className`/`contentClassName` 传给宿主 `Modal`（限高/可收缩），页脚保持固定 |
 
 ### 2.6b `tools/render-partitions.mjs`（开发工具，不进 `npm test`）
 
@@ -256,7 +262,7 @@ DSH_WEB_URL=http://127.0.0.1:59702 node tools/render-consent-tags.mjs   # 现取
 
 ### 2.6d `tools/render-viewer.mjs`（开发工具，不进 `npm test`）
 
-会话总览的价值一半在视觉：整页的分组头、标签与相对时间并排、当前会话高亮。替身 React 只能断言结构，
+会话总览的价值一半在视觉：面板标题栏与计数、三档（2小时/今天/昨天）/搜索分隔、两行分组头、状态色标徽标与行首圆点、14px 会话行与更宽的面板。替身 React 只能断言结构，
 所以这个工具用**真 React** 把面板与触发按钮渲染成静态 HTML，并带上插件自己的样式表与一套 `--dsw-*` 令牌
 （浅色 + 深色两页）。数据是一份手工构造的真实形状快照：两个工作区、一个等确认、一个运行中、一个有未读完成、
 几个仅最近活跃、一个更早的会话（只在「全部」出现）、一个不属于任何工作区的会话（末尾「未归入工作区」组）。
@@ -340,7 +346,11 @@ node tools/render-viewer.mjs     # 写出 /tmp/viewer.html 与 /tmp/viewer-dark.
 | AC-38a 会话作用域用独立 handle（同一实例） | 客户端 4、43 |
 | AC-38b 点开才出现列表、点一行即关闭 | 客户端 42、43；渲染 4 |
 | AC-38b 点开才出现列表、点一行即关闭 | 客户端 3、41；渲染 4 |
+| AC-38c 没点过的会话钉住不消失，点过才按时间窗消失 | 客户端 44、45、43 |
+| AC-38d 「点开过」看会话被打开的事实，不限列表内点击 | 客户端 47、48 |
 | AC-39 中英文案齐备 | 客户端 42 |
+| AC-41 状态色标与面板视觉层次 | 客户端 46、41；离屏预览 `tools/render-viewer.mjs`（浅色 + 深色） |
+| AC-42 批量对话框长列表不溢出屏幕、只有列表滚动 | 客户端 49；离屏预览 `/tmp/dialog-preview.html`（真实宿主 Modal DOM + CSS，40 行，验证 scrollTop 0→400、标题/页脚可见） |
 | AC-13 原有四项功能不受影响 | 客户端 2（只新增 entry）；§4 人工回归 |
 
 ---
@@ -356,9 +366,9 @@ node tools/render-viewer.mjs     # 写出 /tmp/viewer.html 与 /tmp/viewer-dark.
 | 对话框不被菜单卸载 | 从会话菜单打开删除对话框后移动鼠标 | 对话框保持，不随菜单消失 |
 | 撤销提示 | 删除单个会话后点击「撤销」 | 会话回到原位置，侧栏重新出现该行 |
 | 侧栏回收站入口 | 点击侧栏「回收站」 | 主区域打开回收站面板，标题与计数正确 |
-| 会话总览整页 | 点会话顶部 `进行中` 标签 | 整页列表铺满主区：标题、只读说明、档位、搜索、分组齐全；切回 `对话` 不丢会话 |
-| 会话总览跳转 | 点列表里另一个工作区的会话 | 跳到该会话；两个入口的当前行高亮一致 |
-| 会话总览窗口与搜索 | 依次切四个档位，再输入关键词 | 行数随档位变化；「全部」列出更早的会话；搜索按标题 / 工作区名 / 路径过滤 |
+| 会话总览弹层 | 点会话顶部 `进行中` 按钮 | 按钮下方落下 340→390px 面板：标题栏计数、档位、搜索、分组齐全；正文留在原地；Esc / 点遮罩关闭 |
+| 会话总览跳转 | 点列表里另一个工作区的会话 | 跳到该会话；当前行高亮一致；面板收起 |
+| 会话总览窗口与搜索 | 依次切三个档位（2 小时/今天/昨天），再输入关键词 | 行数随档位变化；「昨天」列出今天+昨天的会话（更早的不列）；搜索按标题 / 工作区名 / 路径过滤 |
 | 会话总览主题与键盘 | 切深色主题；Tab 遍历；回车/空格；Esc | 配色跟随令牌；按钮与行焦点可见；Esc 关闭面板；点遮罩关闭 |
 | 原功能回归 | 依次执行置顶、重命名、分叉、归档/取消归档 | 行为与安装前一致 |
 | 归档后的会话删除 | 先把会话归档，再删除 | 成功后归档集合中不再有该 id（可通过 `workspace.json` 核对） |
@@ -372,7 +382,7 @@ node tools/render-viewer.mjs     # 写出 /tmp/viewer.html 与 /tmp/viewer-dark.
 ```bash
 cd "~/.dsh/plugins/dsh-session-trash"
 
-# 全部（204 必测 + 5 可选项 = 209）。串行执行是刻意选择：默认的并行文件执行在
+# 全部（210 必测 + 5 可选项 = 215）。串行执行是刻意选择：默认的并行文件执行在
 # 六文件规模下会间歇性不退出（子集与串行都稳定），串行总耗时约 7 秒。
 node --test --test-concurrency=1 "tests/host/*.test.js" "tests/client/*.test.js" "tests/integration/*.test.js"
 
@@ -396,15 +406,15 @@ node --test --test-concurrency=1 --test-name-pattern="崩溃" "tests/host/*.test
 
 ```
 $ node --test --test-concurrency=1 "tests/host/*.test.js" "tests/client/*.test.js" "tests/integration/*.test.js"
-# tests 209
-# pass 204
+# tests 215
+# pass 210
 # fail 0
 # skipped 5          (真实 React 层；未安装 React 时跳过)
 # duration_ms ~6900
 
 $ NODE_PATH=/tmp/react-check/node_modules node --test --test-concurrency=1 "tests/host/*.test.js" "tests/client/*.test.js" "tests/integration/*.test.js"
-# tests 209
-# pass 209
+# tests 215
+# pass 215
 # fail 0
 # skipped 0
 # duration_ms ~7000

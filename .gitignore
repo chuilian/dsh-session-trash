@@ -1,3 +1,7 @@
 node_modules/
 .DS_Store
 *.log
+
+# 改前的源码快照（client.js.pre-dialog-… 这类）—— 是工作材料，不是源码；
+# 真正要留的历史在 git 里。搬走的那一份在 ~/.dsh/backups/session-trash-bak-20261208-1133/
+.bak/

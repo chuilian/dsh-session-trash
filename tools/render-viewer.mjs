@@ -221,7 +221,7 @@ const closedHtml = ReactDOMServer.renderToStaticMarkup(React.createElement(Activ
 // anchor, so the page pins the panel under the button itself.
 storeInstance.actions.patchViewer({ open: true });
 const openHtml = ReactDOMServer.renderToStaticMarkup(React.createElement(ActivityMenu, { useStore, t }));
-storeInstance.actions.patchViewer({ scope: "all" });
+storeInstance.actions.patchViewer({ scope: "yesterday" });
 const allHtml = ReactDOMServer.renderToStaticMarkup(React.createElement(ActivityMenu, { useStore, t }));
 storeInstance.actions.patchViewer({ scope: "2h", query: "总览" });
 const searchHtml = ReactDOMServer.renderToStaticMarkup(React.createElement(ActivityMenu, { useStore, t }));
@@ -269,7 +269,7 @@ const page = (dark) => shell
   .replace("BODY", [
     row("关闭：头部右侧的「进行中」按钮", closedHtml),
     row("点开：列表在按钮下方落下，正文留在原地", openHtml),
-    row("切到「全部」：更早的会话也回来", allHtml),
+    row("切到「昨天」：今天 + 昨天的会话都回来", allHtml),
     row("搜索「总览」", searchHtml),
     row("搜不到时：空状态", emptyHtml)
   ].join("\n"));

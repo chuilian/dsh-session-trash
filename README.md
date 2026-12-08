@@ -150,6 +150,8 @@ rm -rf ~/.dsh/session-trash
 
 单次**请求**上限默认 100 个（可配置，见[配置](#配置)）——但这只是请求层的护栏，不是你能选的上限：选了多少就删多少，插件会自己按上限切成多批发送。
 
+> 会话很多时对话框**只让会话列表滚动**：标题、搜索框、批量按钮、已选数量与底部的 **取消 / 删除** 始终留在屏幕上，分区头在滚动时吸附在顶部。不用再担心列表太长看不到按钮或标题。
+
 ### 3. 从回收站恢复
 
 **方式 A：用提示条撤销（最快）**
@@ -211,10 +213,14 @@ rm -rf ~/.dsh/session-trash
 | 层 | 条件 | 是否一定进列表 |
 |---|---|---|
 | 硬信号 | 等你操作（待确认 / 待审阅 / 待回答）、运行中、有新回复 | 一定进，且排在前面 |
-| 时间窗 | 最近一次消息时间落在窗口内，**默认 2 小时** | 窗口内才进 |
+| 时间窗 | 最近一次消息时间落在窗口内，**默认 2 小时** | 点过的会话：窗口内才进 |
+| 未读保护 | **你还没点开过这个会话** | 一定进，不受时间窗限制 |
 
-- 列表顶部可切 **30 分钟 / 2 小时 / 今天 / 全部**。「全部」不看时间窗，但仍然**不列**已归档会话、空白占位（还没聊过的新会话页）和子代理会话——与侧栏的可见性规则一致。
+- **没点过的会话不会自己消失**：即使早就过了 2 小时，只要你还没点开过它，它就一直挂在列表里——避免你还没处理它就悄悄不见了。一旦你点过它一次，它就回到普通的时间窗规则：之后超时且不再运行就会自动从列表消失。这个「点过」的标记保存在本地，重启 DSH 也不会丢。
+- **「点开过」不限在「进行中」列表里点**：不管是从侧栏点、搜索结果点、恢复会话，还是从这个列表里点，只要这个会话被打开过一次就算点过——判定看的是「有没有被打开」这个事实，不是在哪里点。
+- 列表顶部可切 **2 小时 / 今天 / 昨天**（默认 2 小时）。「昨天」的窗口从**前一天零点**起，也就是覆盖今天 + 昨天；更早的会话不再单列。任何档位都**不列**已归档会话、空白占位（还没聊过的新会话页）和子代理会话——与侧栏的可见性规则一致。
 - 顶部搜索框按会话标题、工作区名或路径过滤。
+- 面板视觉：顶部有「进行中 · N 个会话」标题与计数，档位与搜索之间有分隔线；分组头分两行（工作区名 + 条数胶囊，路径弱化为次级信息）；每行 14px，行首有状态圆点、行尾有带色标的徽标——**待确认**警示色、**运行中**绿色、**有新回复**强调色、**最近活跃**中性灰。字体、间距、配色都走宿主 `--dsw-*` 令牌，深浅主题自适应。
 - 列表是只读的入口：唯一动作是切换会话，不会删除、归档、重命名任何东西。
 
 ---
@@ -384,7 +390,7 @@ rm -rf ~/.dsh/session-trash
 ```bash
 cd dsh-session-trash   # 克隆下来的仓库目录
 
-# 全部测试（209 个，其中 204 个必测；无需 npm install；串行执行以保证确定性）
+# 全部测试（215 个，其中 210 个必测；无需 npm install；串行执行以保证确定性）
 node --test --test-concurrency=1 "tests/host/*.test.js" "tests/client/*.test.js" "tests/integration/*.test.js"
 
 # 仅宿主 / 仅客户端
@@ -413,7 +419,7 @@ dsh-session-trash/
 │   └── client.js           # 浏览器端：菜单项、单步确认、批量、回收站面板、会话总览、样式
 ├── tests/
 │   ├── host/               # 149 个（含 regressions.test.js：复核缺陷的回归测试）
-│   ├── client/             # 56 个（含会话总览的派生逻辑与渲染）
+│   ├── client/             # 58 个（含会话总览的派生逻辑与渲染）
 │   └── integration/        # 5 个（真实 React：SSR 不抛 + 代真实点击驱动控件，需要时自动跳过）
 └── docs/
     ├── SPEC.md             # 功能规格说明书
@@ -439,16 +445,20 @@ adds deletion without patching DSH.
   a view still holds cannot be disposed by the host.
 - **Session overview** (`lib/client.js`): a `进行中` button in the Session header's utility row that
   drops a list down over the conversation. It collects the Sessions running, waiting on the user, or
-  updated inside the 2-hour window (30 min / 2 h / today / all), across every Workspace and grouped
-  like the sidebar. A row opens its Session and closes the list; nothing else is written.
+  updated inside the window (2 h / today / yesterday), across every Workspace and grouped
+  like the sidebar. A Session the user has never opened is pinned regardless of age; opening it once
+  returns it to the ordinary time window (the mark is kept in localStorage). A row opens its Session
+  and closes the list; nothing else is written. The panel has a titled header with a count, a divider
+  between scope chips and search, two-line workspace headers, and colour-coded status dots and badges
+  (waiting / running / unread / recent) at 14px, all on host `--dsw-*` tokens.
 - **Safety**: it refuses to move a directory a live writer may still own *unless the user has
   consented to stopping that work* — and once they have, the delete always completes (stop →
   archive to release → bounded wait → force, all recorded). It refuses symlinks and any path
   outside the session store, never overwrites on restore, requires an explicit acknowledgement to
   purge, audits every mutation and refusal to an append-only NDJSON log, and never stops a user's
   work and then refuses to delete.
-- **Zero dependencies, no build step.** 209 tests run with `node --test` alone; the optional render
-  layer (5 cases against real React 18) self-skips when React is absent, and all 209 pass with it.
+- **Zero dependencies, no build step.** 215 tests run with `node --test` alone; the optional render
+  layer (5 cases against real React 18) self-skips when React is absent, and all 215 pass with it.
 
 ## License
 

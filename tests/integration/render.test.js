@@ -434,6 +434,8 @@ test("the 进行中 button renders under real React", async (t) => {
   assert.match(opened, /role="dialog"/, "the panel is announced as a dialog");
   assert.match(opened, /dsh-trash-viewerRow/, "the panel lists rows");
   assert.match(opened, /aria-pressed="true"[^>]*>viewer\.scope\.2h/, "the default chip is the two-hour window");
+  assert.match(opened, /viewer\.scope\.yesterday/, "the Yesterday chip is offered");
+  assert.doesNotMatch(opened, /viewer\.scope\.30m|viewer\.scope\.all/, "30-minute and All chips are gone");
 });
 
 test("the rendered markup carries the real content, not an empty shell", async (t) => {

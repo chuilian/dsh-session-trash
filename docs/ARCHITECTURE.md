@@ -755,20 +755,39 @@ CSS 全部使用 DSH 自己的设计令牌（`--dsw-alias-label-primary`、`--ds
 #### 派生规则（纯函数，全部可单测）
 
 ```
-窗口起点：30m→now-30min；2h→now-2h；today→本地零点；all→-Infinity
+窗口起点：2h→now-2h；today→本地零点；yesterday→前一日本地零点(今天+昨天)；all→-Infinity(内部哨兵，无 chip)
 可见性：origin!=="subagent" && (blank!==true || 是当前会话) && 不在 archivedSessionIds
-进列表：scope==="all" || 硬信号(rank<3) || updatedAt>=窗口起点
+已读标记：id ∈ localStorage["dsh-session-trash.viewer.seen"] ⇒ 点过；否则没点过
+进列表：scope==="all" || 硬信号(rank<3) || 没点过 || updatedAt>=窗口起点
 rank：0 待你操作(pendingInteraction) / 1 运行中 / 2 有新回复 / 3 仅最近活跃
 排序：rank 升序，再 updatedAt 降序；分组按宿主顺序，孤立会话垫底
 ```
 
 「硬信号」优先于时间窗，是这次设计的核心取舍：只按时间窗会出现「跑完了立刻消失」，只按 `running` 又会出现「刚停下就找不到」。三个状态里 `pendingInteraction` 最值钱——它意味着**现在不回去处理，会话就卡在那里**，所以排第一。
 
+**「没点过的会话钉住」**是用户后来追加的硬要求（原话「我必须点过，才会消失」）：会话即便早就过了时间窗，只要还没从列表里点开过，就一直挂着，避免它还没被处理就悄悄消失。点开某行时 `markViewerSeen(id)` 把它写进浏览器 `localStorage`（`VIEWER_SEEN_KEY`），下次渲染起它就回到普通时间窗，之后超时且不再运行即自动消失。`viewerGroups` 接受显式 `seen` 集合（组件传入真实的已读集；不传则视为全部已读，保持旧行为，便于纯函数测试），`loadViewerSeen` / `markViewerSeen` 都包在 `typeof localStorage` 守卫里，服务端渲染与 `node --test` 没有 `localStorage` 时退化成内存集合，不会让页面启动失败。这是**浏览器本地的阅读标记**，不是会话数据：不写宿主服务、不写会话日志，只读边界依旧成立。
+
 按钮角标只数 `rank < 3` 的行，不数「只是最近活跃」的行：角标回答的是「有多少事在等我」，不是「列表有多长」。
+
+#### 视觉层次（纯展示，v1.8.3）
+
+用户反馈旧弹层「字太小、不好看」，按 7 项建议整体重排，**只动 CSS 与少量结构，判定/跳转/只读边界一行未改**：
+
+| 改动 | 实现 | 为什么 |
+|---|---|---|
+| 字太小 | 会话行 13px→14px、分组头/徽标 11px→12–13px、按钮 11px→13px | 用户偏好正文 14px 上下；按「宁可多占屏幕换清晰」 |
+| 标题栏 | `dsh-trash-viewerHead`：「进行中 · N 个会话」+ 淡色计数胶囊 | 悬浮列表缺上下文，给一句标题说明这是什么、有多少条 |
+| 色标徽标/圆点 | `viewerTone(row)` → warn(待操作)/success(运行)/accent(未读)/neutral(最近)；行首 `.dsh-trash-viewerDot` + 行尾 `.dsh-trash-viewerBadge` 共用同一 tone | 灰字得逐字读，色标一眼分优先级；纯函数映射可单测 |
+| 放宽尺寸 | 面板 340→390px（max `calc(100vw - 48px)`）、行 padding 5px→9px 10px、max-height 60→66vh | 标题不再早早被截断；代价是同高行数从约 8 降到 6，用户已认可 |
+| 分区 | 档位 chip 与搜索框间 `.dsh-trash-viewerDivider` | 顶部操作区与列表分开，减少拥挤 |
+| 分组头两行 | `GroupHeadTop`（名字 + 条数胶囊）在上，弱化路径在下 | 工作区名与路径不再挤一行抢主标题 |
+| 行首状态点 | 与按钮角标呼应，列表更像「待办」而不是纯文本行 | 同上色标 |
+
+每条都是独立的 CSS 规则块，可单独回退；全部走 `--dsw-*` 令牌（`state-warn/success`、`interactive-accent`、`label-tertiary` 等），深浅主题由宿主令牌自适应。`tools/render-viewer.mjs` 生成浅色+深色离屏预览页，肉眼核对层次后再交付。
 
 #### 只读边界
 
-viewer 唯一的副作用是 `openSession`。没有删除、归档、重命名、置顶，也不写 store 之外的持久状态。store 里只放三个 UI 状态：`{open, scope, query}`（与删除/回收站共用同一个 store 实例，所以四个注册席位共享同一份状态：overlays / 更多行 / 主面板 / 会话头部按钮）。
+viewer 对宿主唯一的副作用是 `openSession`。没有删除、归档、重命名、置顶，也不写任何会话数据。它只额外写一份**浏览器本地的阅读标记**到 `localStorage`（`dsh-session-trash.viewer.seen`），用于「没点过不消失」；这属于 UI 阅读状态，不是会话数据。store 里只放三个 UI 状态：`{open, scope, query}`（与删除/回收站共用同一个 store 实例，所以四个注册席位共享同一份状态：overlays / 更多行 / 主面板 / 会话头部按钮）。
 
 **一个 handle 只能挂在一个作用域**：渲染器在挂载时按键值记住 handle 的作用域，同一个 handle 再挂到另一个作用域会直接抛
 `store handle mounted under "conversation.input.dock" (scope "session") is already mounted under scope "root". — one handle, one scope`，注册随之失败。
@@ -981,3 +1000,4 @@ realpath（含 macOS `/var`→`/private/var`）的判定正确；包含性、符
 | 主按钮命名 | 命名**动作**（删除 / 强制删除） | 命名**去向**（移入回收站） | 用户要的是「确认删除」；去向由描述与结果提示说明。这条被要求了两次，因此由测试固定 |
 | 驻留会话的删除 | 释放 → 归档 → 有界等待 → **强制完成** | 直接拒绝 | 拒绝发生在工作已被停止之后，等于让用户既丢工作又删不掉 |
 | 配置 | 文件 + 宽容读取 | schemastery + 设置页 | 换取零运行时依赖 |
+| 批量对话框高度 | 挂 className/contentClassName 限高，只让列表滚动 | 让宿主 Modal 自然增高 | 宿主 Modal 不限高且 overflow:hidden，长列表会把标题顶出屏幕、按钮压到屏幕下方且中间滚不动 |

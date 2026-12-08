@@ -3,7 +3,7 @@
 > 插件包名：`dsh-session-trash`
 > 目标产品：DeepSeek Harness (DSH) Web GUI
 > 适用版本：DSH `>= 0.2.0-rc.1`（实测 `0.2.0-rc.2`，profile `desktop`）
-> 文档状态：与 `v1.8.1` 代码一致
+> 文档状态：与 `v1.8.6` 代码一致
 
 本文档是第一阶段（需求分析与技术方案设计）的交付物。所有条目都标注了实现状态，未实现的部分明确列为「范围外」，不做模糊承诺。
 
@@ -129,6 +129,7 @@ DSH 侧栏的「会话设置」菜单（截图中的右键/更多菜单）当前
 - **FR-3.8** 预检（`plan`）的 id 上限单独放宽到 `max(配置 maxBatch, 500)`：它是只读动作，且客户端已经切批，放宽后连「选了几百个」这种极端情形也能正确预检。
 - **FR-3.9** 批量列表按**工作区分区**展示，每个分区可**折叠 / 展开**：分区维度取会话自己的工作目录（`cwd`，即侧边栏已经使用的那个维度），没有工作区的会话归入「未分组」一个分区；分区按会话出现的先后排列，不做字母序重排。分区头显示目录名、完整路径与数量，并带一个**组复选框**（勾上＝选中该分区当前可见的全部会话；部分选中时显示「已选 N/M」而不是假装全选或全不选）。分区折叠状态是对话框状态的一部分（重新渲染不丢），提供「全部展开 / 全部折叠」。**搜索时自动展开**仍有命中的分区——看不见的命中不算命中。
 - **FR-3.10** 分区是**呈现层**的划分，不改变任何删除语义：选中集合、请求体、逐项结果与原因都与分区无关；单会话对话框不分区。
+- **FR-3.11** 批量对话框在会话很多时仍可用：宿主 `Modal` 本身不限高且 `overflow:hidden`，长列表会把标题顶出屏幕、把取消/删除按钮压到屏幕下方，中间还滚不动。对话框通过 `className`/`contentClassName` 挂上 `.dsh-trash-dialog`（限高 `calc(100dvh - 48px)`、宽 `min(560px,100%)`）与 `.dsh-trash-dialogContent`（可收缩、内部 body 隐藏溢出）；只有会话分组列表 `.dsh-trash-groups` 滚动，搜索框、批量按钮、后果摘要与标题/页脚保持固定可见；分组头 sticky。纯样式 + 传参，判定与删除逻辑不变。
 
 ### FR-4 回收站与恢复 ✅ 已实现
 
@@ -179,13 +180,16 @@ DSH 侧栏的「会话设置」菜单（截图中的右键/更多菜单）当前
 - **FR-9.2a** 会话作用域的注册必须带**自己的 store handle**（与根作用域席位指向同一实例）：渲染器要求「一个 handle 只挂一个作用域」，共用 handle 会让注册被拒。
 - **FR-9.2b** 面板用 `position: fixed` 贴到按钮下方右侧（`getBoundingClientRect` 测量，`resize` / 滚动时重测）；透明遮罩与 `Escape` 关闭；遮罩 z-index 60、面板 61。
 - **FR-9.3** 列表 = 「正在进行」的会话：**硬信号**（`uiSession.sessionStatus` 的 `pendingInteraction`（`approval` / `plan-review` / `question`）、`running`、`completionUnread`）必进；**时间窗**内（默认 2 小时，以 `updatedAt` 为准）进。只认 running 会在跑完立刻空掉，所以时间窗是第二层而不是替代品。
-- **FR-9.4** 时间窗档位：30 分钟 / **2 小时（默认）** / 今天（本地零点起）/ 全部。「全部」只看可见性、不看时间窗。
+- **FR-9.3a** **没点过的会话钉住不消失**：用户明确要求「必须我点过才会消失」。凡是从未被「点开过」的会话（会话 id 不在浏览器 `localStorage` 的 `dsh-session-trash.viewer.seen` 集合里），不受时间窗限制，一直留在列表里；一旦被点开（`markViewerSeen`），它才有资格按普通时间窗自然消失。标记持久化，重启 DSH 不丢。硬信号（等待 / 运行 / 有新回复）依旧无条件进列表且不受此限。只读边界不变：这只读/写浏览器本地的「已读」标记，不写任何会话数据。
+- **FR-9.3b** **「点开过」不局限于在「进行中」列表里点**：用户明确要求「不论是在进行中会话中点击还是直接点击的会话，都算点击过」。判定看的是「这个会话有没有被打开过」这个事实，而不是「在哪里点」。实现上订阅 `ctx.get("uiWorkspace").selection`（宿主持久化的当前会话快照，键 `dsh.sessions.current`，每次导航——侧栏点击、搜索、恢复、分叉或本列表点击——都会 `selection.set({sessionId})`）：常驻的头部按钮挂载时标记当前会话，之后每次切换都标记新会话；列表行点击的原有标记保留为即时双保险。所有步骤 feature-detect + try/catch，宿主换成别的字段名或缺少该服务时退化为「仅列表内点击标记」，不破坏启动；不写任何会话数据。
+- **FR-9.4** 时间窗档位：**2 小时（默认）** / 今天（本地零点起）/ 昨天（前一日本地零点起，覆盖今天 + 昨天）。用户把原来的 30 分钟与「全部」去掉，只留这三档；`all` 退为内部哨兵（用于跨会话统计待处理数与纯函数测试），不再有 chip。「昨天」只看可见性 + 两天时间窗，不再是无限历史。
 - **FR-9.5** 可见性与侧栏一致：排除 `origin === "subagent"`、已归档（`workspaces.list.getSnapshot().archivedSessionIds`）、以及非当前的空白会话（`blank`）。
 - **FR-9.6** 分组与顺序：按 Workspace 分组（宿主顺序，成员取 `workspace.sessionIds`），不属于任何工作区的会话归入末尾「未归入工作区」组；组内先按等级（待你操作 / 运行中 / 有新回复 / 最近活跃）再按 `updatedAt` 倒序。当前会话高亮。顶部搜索按标题、工作区名与路径过滤。
 - **FR-9.7** 点击一行调用 `uiWorkspace.openSession(id)` 跳转。**只读**：不删除、不归档、不重命名、不写任何持久状态。
 - **FR-9.8** 按钮角标只数硬信号（待操作 / 运行中 / 有新回复），不数「只是最近活跃」的行。
 - **FR-9.9** 所有数据源按可选查找（`ctx.get(...)` 可能为 `undefined`）获取：缺少 sessions / workspaces / uiSession 时渲染空列表而不是让页面启动失败；`openSession` 缺失时为 no-op。
 - **FR-9.10** 视图标签的文案必须是 **thunk**（`() => activeT(...)`）：语言切换后标签行重新取值。
+- **FR-9.11** 弹层视觉层次（纯展示，不改变任何判定与跳转）：面板宽 390px（上限 `calc(100vw - 48px)`）；顶部有标题栏「进行中 · N 个会话」，档位 chip 与搜索框之间有分隔线；分组头分两行（工作区名/条数胶囊在上、弱化路径在下）；会话行 14px、内边距 9px 10px；行首状态圆点与行尾色标徽标共用 `viewerTone(row)`（待操作=警示、运行中=绿、有新回复=强调、仅最近=中性）。全部走 `--dsw-*` 令牌，深浅主题自适应；每条为独立 CSS 规则，可单独回退。
 
 ---
 
@@ -309,8 +313,12 @@ DSH 侧栏的「会话设置」菜单（截图中的右键/更多菜单）当前
 | AC-38 | **不占用宿主的既有控件**：入口是 `conversation.session.header.utilities` 里的一枚按钮，右侧栏与旧入口均未注册 | 客户端测试断言注册的槽位/id/order 与 store 席位，并断言 `conversation.view`、`sidebar.footer.action`、`conversation.input.dock` 不再有本插件的行 |
 | AC-38a | **会话作用域用独立的 store handle**（同一实例），否则注册被「one handle, one scope」拒绝 | 客户端测试 `every registration shares one store instance, through one handle per scope` |
 | AC-38b | **「进行中」按钮点开才出现列表**，关闭时页面里没有面板；点一条即跳转并自动关闭 | 客户端测试断言 `aria-expanded` 从 false→true、面板类名、行点击后 `open=false`；渲染测试断言关闭态无 `dsh-trash-nowPanel`、打开态有 |
+| AC-38c | **没点过的会话钉住不消失，点过之后才按时间窗消失**：未点击过的旧会话不受 2 小时窗口限制；点击某行（`markViewerSeen`）后它回到普通时间窗并持久化到 localStorage | 客户端测试 `pure helpers: an unopened row never ages out, but an opened one does`、`pure helpers: markViewerSeen persists the mark and is idempotent`；渲染用例 `the 进行中 button drops a grouped list…` 断言未点过的旧行仍在列表 |
+| AC-38d | **「点开过」看的是「会话被打开」这个事实，不限在「进行中」列表里点**：从侧栏/搜索/恢复等任何方式打开会话都算点过（订阅宿主 `uiWorkspace.selection`，每次导航 `selection.set({sessionId})`）；缺该服务时退化为仅列表内点击标记，不破坏启动、不写会话数据 | 客户端测试 `the 进行中 button marks sessions opened anywhere, not just rows clicked in the list`、`pure helpers: a session opened anywhere is marked seen from the selection snapshot`（挂载即标记当前会话 + 切换会话触发订阅） |
 | AC-39 | **删除不只是拿下 Session，也要拿下 Agent**：删除结束时 `#releaseResidentAgent` 清掉 `ctx.agents` 里的同 id 条目（先 cancel 再 `detachEntered`），审计记 `agentRelease`、结果行记 `agentReleased` | 服务层测试 `a forced delete takes the Agent down with the Session`（agent 注册表清空、cancel 参数为 `{kind:'disposed'}` 且 `keepInbox: true`、审计行 `agentRelease: "released"`） |
 | AC-40 | **恢复先清残影再 resume，并校验 Session 真的回来了**：Session 不在 `ctx.sessions` 而 Agent 还挂着时先清掉它；resume 之后 `ctx.sessions` 里仍没有该 id 就记 `agent-without-session`、`revived: false`，绝不谎报复活成功 | 恢复测试 `a restore clears the Agent a forced delete left behind`、`a resume that leaves no live Session is reported, not called a success` |
+| AC-41 | **面板视觉层次**（纯展示，不改判定/跳转）：标题栏「进行中 · N 个会话」、档位与搜索分隔线、两行分组头、状态圆点与色标徽标（`viewerTone`）、14px 会话行与 390px 面板，走 `--dsw-*` 令牌、深浅主题自适应，每条 CSS 可单独回退 | 客户端测试 `pure helpers: viewerTone maps status to the badge and dot colour` 与渲染结构断言；离屏预览 `tools/render-viewer.mjs`（浅色 + 深色截图） |
+| AC-42 | **批量删除对话框在会话很多时不溢出屏幕**：对话框限高、只有会话分组列表滚动，标题/搜索/批量按钮/后果摘要/删除与取消按钮始终可见；分组头 sticky。纯样式 + `className`/`contentClassName` 传参，判定与删除逻辑不变 | 客户端测试 `the dialog hooks the Modal seams so a long batch list stays usable` 与注入样式断言；离屏预览 `/tmp/dialog-preview.html`（40 行真实宿主 Modal DOM + CSS，滚动验证 scrollTop 0→400、标题与页脚可见） |
 | AC-13 | 原有四项功能不受影响 | 未触碰其注册代码；人工回归 |
 
 ---

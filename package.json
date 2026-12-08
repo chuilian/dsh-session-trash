@@ -1,6 +1,6 @@
 {
   "name": "dsh-session-trash",
-  "version": "1.8.1",
+  "version": "1.8.6",
   "description": "Session deletion for the DSH Web GUI: a single-step confirmation, batch selection, and a recoverable recycle bin — plus a cross-workspace overview of active sessions. · DSH 网页端会话删除：单步确认、批量选择与可恢复的回收站，另附跨工作区的「进行中」会话总览。",
   "icon": "assets/icon-180.png",
   "type": "module",
