@@ -63,6 +63,7 @@ function stubPrimitives(React) {
   return {
     MenuItemButton: (props) => h("button", { type: "button", role: "menuitem", "data-danger": String(props.danger) }, props.icon ?? null, props.children ?? null),
     Modal: (props) => (props.open === true ? h("div", { "data-modal": props.title }, h("p", null, props.description ?? null), props.children ?? null, props.footer ?? null) : null),
+    ...Object.fromEntries(['IconSearchOutlineRegular', 'IconFolderOpenOutlineRegular', 'IconFolderCloseRegular', 'IconChevronDownOutlineRegular', 'IconChevronRightOutlineRegular', 'IconChevronUpOutlineRegular', 'IconChecklistOutlineRegular'].map(name => [name, () => h('svg', { 'data-icon': name })])),
     Button: passthrough("Button"),
     Checkbox: (props) => h("input", { type: "checkbox", checked: props.checked === true, disabled: props.disabled === true, "aria-label": props.label ?? "", readOnly: true }),
     Tooltip: (props) => h("div", { "data-tooltip": props.label }, props.children ?? null),
@@ -619,7 +620,11 @@ test("the picker's controls reach the store and the host", async (t) => {
       return base(props);
     };
   }
-  const exports = await loadWithReact(react, primitives);
+  const instrumented = { ...react, createElement(type, props, ...children) {
+    if (type === 'button') seen.push({ name: 'native', props: { ...props, children } });
+    return react.createElement(type, props, ...children);
+  } };
+  const exports = await loadWithReact(instrumented, primitives);
   const { registrations } = collectRegistrations(exports);
   const store = registrations.find((row) => row.options.store !== undefined)?.options.store.create();
   const overlay = registrations.find((row) => row.options.name === "shell.overlay");
@@ -652,13 +657,13 @@ test("the picker's controls reach the store and the host", async (t) => {
   assert.deepEqual(store.getSnapshot().dialog.selectedIds, ["a"], "ticking a row must select it");
 
   render();
-  const selectAll = control("Button", (props) => props.children === "panel.selectAll");
+  const selectAll = control("native", (props) => props.children.includes("panel.selectAll"));
   assert.ok(selectAll, "the bulk row must offer select-all");
   selectAll.props.onClick();
   assert.deepEqual(store.getSnapshot().dialog.selectedIds, ["a", "c"], "select-all must not skip a listed row");
 
   render();
-  const clear = control("Button", (props) => props.children === "panel.clearSelection");
+  const clear = control("native", (props) => props.children.includes("panel.clearSelection"));
   assert.ok(clear, "the bulk row must offer clear-selection");
   clear.props.onClick();
   assert.deepEqual(store.getSnapshot().dialog.selectedIds, [], "clearing must empty the selection");
@@ -685,7 +690,7 @@ test("the picker's controls reach the store and the host", async (t) => {
   try {
     tick.props.onChange(true);
     render();
-    const remove = control("Button", (props) => props.className === "dsh-trash-danger");
+    const remove = control("Button", (props) => props.className?.split(/\s+/).includes("dsh-trash-danger"));
     assert.ok(remove, "the dialog must carry its destructive action");
     await remove.props.onClick();
   } finally {

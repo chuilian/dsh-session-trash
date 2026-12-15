@@ -1,0 +1,35 @@
+{
+  "schema": "dsh-autoupdate-override/v1",
+  "name": "dsh-session-trash",
+  "dir": "${DSH_HOME}/plugins/dsh-session-trash",
+  "strategy": "rebase",
+  "upstream": {
+    "package": "dsh-session-trash"
+  },
+  "edits": [
+    {
+      "file": "lib/client.js",
+      "find": "      \"viewer.scope.yesterday\": \"昨天\",\n      \"viewer.empty\": \"现在没有进行中的会话\",\n      \"viewer.emptyHint\": \"切到「昨天」可以看到更早的未归档会话。\",\n      \"viewer.noMatch\": \"没有匹配的会话\",\n",
+      "replace": "      \"viewer.scope.yesterday\": \"昨天\",\n      \"viewer.empty\": \"现在没有进行中的会话\",\n      \"viewer.unavailable\": \"会话列表暂时不可用，请稍后重新打开。\",\n      \"viewer.emptyHint\": \"切到「昨天」可以看到更早的未归档会话。\",\n      \"viewer.noMatch\": \"没有匹配的会话\",\n",
+      "why": "使用完整会话状态服务名，隔离订阅异常"
+    },
+    {
+      "file": "lib/client.js",
+      "find": "      \"viewer.scope.yesterday\": \"Yesterday\",\n      \"viewer.empty\": \"No active sessions right now\",\n      \"viewer.emptyHint\": \"Switch to \\\"Yesterday\\\" to see earlier unarchived sessions.\",\n      \"viewer.noMatch\": \"No matching sessions\",\n",
+      "replace": "      \"viewer.scope.yesterday\": \"Yesterday\",\n      \"viewer.empty\": \"No active sessions right now\",\n      \"viewer.unavailable\": \"Session list unavailable. Reopen shortly.\",\n      \"viewer.emptyHint\": \"Switch to \\\"Yesterday\\\" to see earlier unarchived sessions.\",\n      \"viewer.noMatch\": \"No matching sessions\",\n",
+      "why": "使用完整会话状态服务名，隔离订阅异常"
+    },
+    {
+      "file": "lib/client.js",
+      "find": "     */\n    function viewerSources() {\n      try {\n        const ctx = ctxRef;\n        return {\n          sessions: ctx?.get?.(\"sessions\")?.list ?? null,\n          workspaces: ctx?.get?.(\"workspaces\")?.list ?? null,\n          statuses: ctx?.get?.(\"uiSession\")?.sessionStatus ?? null\n        };\n      } catch {\n        return { sessions: null, workspaces: null, statuses: null };\n      }\n    }\n\n",
+      "replace": "     */\n    function viewerSources() {\n      const read = (name, list) => {\n        try {\n          const service = ctxRef?.get?.(name);\n          return (list ? service?.list : service) ?? null;\n        } catch { return null; }\n      };\n      return {\n        sessions: read(\"sessions\", true),\n        workspaces: read(\"workspaces\", true),\n        statuses: read(\"uiSession.sessionStatus\", false)\n      };\n    }\n\n",
+      "why": "使用完整会话状态服务名，隔离订阅异常"
+    },
+    {
+      "file": "lib/client.js",
+      "find": "      });\n      const total = groups.reduce((sum, group) => sum + group.rows.length, 0);\n      const body = groups.length === 0\n        ? h(\"div\", { className: \"dsh-trash-viewerEmpty\" }, [\n          h(\"p\", { key: \"title\" }, query.trim() === \"\" ? t(\"viewer.empty\") : t(\"viewer.noMatch\")),\n",
+      "replace": "      });\n      const total = groups.reduce((sum, group) => sum + group.rows.length, 0);\n      const body = !list?.byId\n        ? h(\"div\", { className: \"dsh-trash-viewerEmpty\", role: \"status\" }, t(\"viewer.unavailable\"))\n        : groups.length === 0\n        ? h(\"div\", { className: \"dsh-trash-viewerEmpty\" }, [\n          h(\"p\", { key: \"title\" }, query.trim() === \"\" ? t(\"viewer.empty\") : t(\"viewer.noMatch\")),\n",
+      "why": "使用完整会话状态服务名，隔离订阅异常"
+    }
+  ]
+}
