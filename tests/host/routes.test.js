@@ -104,6 +104,12 @@ async function serve(t, options = {}) {
   assert.equal(routes.length, 1, "the plugin registers exactly one prefix route");
   assert.equal(routes[0].kind, "prefix");
   assert.equal(routes[0].path, "/session-trash");
+  // The route must declare its admission policy: without one the host asks for
+  // a desktop session cookie, which no local script can present — that is what
+  // made the weekly prune answer 401 for a year of runs.
+  assert.equal(typeof routes[0].auth, "function", "the route declares an auth policy");
+  assert.equal(routes[0].auth({ headers: { host: "127.0.0.1:61063" } }), "anonymous");
+  assert.equal(routes[0].auth({ headers: { host: "dsh.lan:61063" } }), "required");
 
   const handler = routes[0].handler;
   server = http.createServer((req, res) => {
